@@ -150,7 +150,9 @@ internal/postgres/  pgxpool, embedded checksummed migrations
 internal/observe/   slog, OpenTelemetry, Prometheus, management mux
 internal/localpg/   embedded PostgreSQL for dev and tests only
 test/e2e/           black-box HTTP suite, both deployment shapes
-deploy/             roles.sql for the restricted api role, deployment notes
+bench/              load driver and bench/run.sh
+deploy/             roles.sql for the restricted api role, prometheus.yml, deployment notes
+scripts/smoke.sh    end-to-end check of a running deployment
 ```
 
 Each feature package owns its routes and its SQL. To add a feature, copy `internal/users`: a `store.go` with the queries, a `service.go` if there is logic, routes registered in `internal/app`.
@@ -188,12 +190,27 @@ Everything is an environment variable; an optional `.env` in the working directo
 
 | | |
 |---|---|
-| `go run ./cmd/dev` | the monolith with an embedded database |
-| `go run ./cmd/dev -split` | identity on 8090 and api on 8080 |
-| `go test -race ./...` | everything, about 90 seconds |
+| `make dev` · `go run ./cmd/dev` | the monolith with an embedded database |
+| `make dev-split` · `go run ./cmd/dev -split` | identity on 8090 and api on 8080 |
+| `make test` · `go test -race ./...` | everything, about 90 seconds |
 | `go test -race ./test/e2e -run 'Race\|Parallel'` | only the concurrency tests |
-| `golangci-lint run` · `govulncheck ./...` | what CI runs |
+| `make fuzz` | each of the six fuzz targets for 10 s (`FUZZTIME=5m make fuzz` for longer) |
+| `go test -run '^$' -bench . -benchmem ./internal/...` | micro-benchmarks: problem encoding, JSON decoding, token verification, rate limiter |
+| `make ci` | what CI runs: race tests, vet, golangci-lint, govulncheck |
+| `make bench` | the load test below, against the release binary |
 | `go build -o starter ./cmd/starter` | the production binary (about 20 MB, static) |
+
+## Run it with Docker
+
+```console
+$ make key                                    # .data/jwt.pem, the signing key
+$ docker compose --profile monolith up --build
+$ make up-split                               # or: api on :8080, identity with no published port
+```
+
+The image is distroless (no shell, no package manager), runs as uid 65532 and holds little more than the static binary. In the `split` profile identity is only on an internal network; a one-shot `db-roles` container applies `deploy/roles.sql` after identity has migrated, and api connects as the restricted `starter_api` role. Add `--profile observability` for Prometheus on `127.0.0.1:9090` and Jaeger on `127.0.0.1:16686`, with `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318`. CI brings up both shapes this way and runs `scripts/smoke.sh` against each: register, `/me`, refresh, a replay that must answer `AUTH_REFRESH_REUSED` and revoke its successor, then Prometheus must report `auth_refresh_reuse_total` and Jaeger must list the services.
+
+`.env.example` lists every setting with its default.
 
 ## Limitations and FAQ
 

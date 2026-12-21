@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -89,6 +90,9 @@ func Start(dir string) (*Postgres, error) {
 	}
 	err = server.Start()
 	unlock()
+	// A first start downloads the binaries with http.Get; drop the idle connection it leaves
+	// behind so that goroutine-leak checks in the tests that started it stay meaningful.
+	http.DefaultClient.CloseIdleConnections()
 	if err != nil {
 		return nil, fmt.Errorf("start embedded PostgreSQL: %w", err)
 	}
