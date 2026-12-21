@@ -48,7 +48,7 @@ func TestAccessLogAndBoundedRoutes(t *testing.T) {
 		return rec
 	}
 	rec := makeRequest("POST", "/internal/v1/users/raw-id/password?secret=query-secret", map[string]string{
-		"Authorization": "Bearer authorization-secret", "Cookie": "cookie-secret", "X-Request-Id": "unsafe id",
+		"Authorization": "Bearer authorization-secret", "X-User-Authorization": "Bearer user-authorization-secret", "Cookie": "cookie-secret", "X-Request-Id": "unsafe id",
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status=%d", rec.Code)
@@ -84,7 +84,7 @@ func TestAccessLogAndBoundedRoutes(t *testing.T) {
 			t.Fatalf("incorrect access log: %v", fields)
 		}
 	}
-	for _, secret := range []string{"raw-id", "query-secret", "authorization-secret", "cookie-secret", "body-secret", "unsafe id"} {
+	for _, secret := range []string{"raw-id", "query-secret", "authorization-secret", "user-authorization-secret", "cookie-secret", "body-secret", "unsafe id"} {
 		if strings.Contains(output.String(), secret) {
 			t.Fatalf("log exposed %s", secret)
 		}

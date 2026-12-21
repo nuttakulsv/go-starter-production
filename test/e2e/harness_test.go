@@ -179,6 +179,7 @@ func runTests(m *testing.M) (code int) {
 		splitDB.Path = "/starter_split"
 		owner := cfg
 		owner.Target = app.TargetIdentity
+		owner.InternalToken = rand.Text() + rand.Text()
 		owner.Database.URL = splitDB.String()
 		firstIdentity, err := start(owner)
 		if err != nil {

@@ -1,45 +1,43 @@
 package identity
 
 import (
+	"crypto/subtle"
 	"net/http"
+	"path"
+	"strings"
 
-	"github.com/google/uuid"
-	"github.com/nuttakulsv/go-starter-production/internal/httpx"
 	"github.com/nuttakulsv/go-starter-production/internal/token"
 )
 
-// RegisterPrivateRoutes exposes session operations to trusted API workloads.
-// The API authenticates the caller; the version is checked again by ChangePassword
-// under the identity service's user lock. Restrict ingress to authenticated workloads.
-func RegisterPrivateRoutes(register func(string, http.Handler), sessions Sessions) {
+// AuthenticateWorkload requires the shared token on the private route namespace.
+// Check both the original and cleaned paths before the mux can redirect a request.
+func AuthenticateWorkload(internalToken string, next http.Handler) http.Handler {
+	expected := []byte("Bearer " + internalToken)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if privatePath(r.URL.Path) || privatePath(path.Clean(r.URL.Path)) {
+			if internalToken == "" || len(r.Header.Values("Authorization")) != 1 ||
+				subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), expected) != 1 {
+				writeFailure(w, r, errTokenInvalid)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func privatePath(p string) bool {
+	return p == "/internal" || strings.HasPrefix(p, "/internal/")
+}
+
+// RegisterPrivateRoutes binds session operations behind AuthenticateWorkload.
+// Password changes also verify the user's access token with identity's keys.
+func RegisterPrivateRoutes(register func(string, http.Handler), sessions Sessions, verifier token.AccessVerifier) {
 	routes := authRoutes{sessions: sessions}
 	routes.registerAuth(register, "/internal/v1")
-	register("POST /internal/v1/users/{id}/password", http.HandlerFunc(routes.changePrivatePassword))
-}
-
-type privatePasswordRequest struct {
-	CurrentPassword *string `json:"currentPassword"`
-	NewPassword     *string `json:"newPassword"`
-	TokenVersion    *int32  `json:"tokenVersion"`
-}
-
-func (a authRoutes) changePrivatePassword(w http.ResponseWriter, r *http.Request) {
-	var body privatePasswordRequest
-	if !httpx.DecodeRequest(w, r, &body) {
-		return
-	}
-	id, err := uuid.Parse(r.PathValue("id"))
-	if err != nil || body.TokenVersion == nil || *body.TokenVersion < 0 {
-		writeFailure(w, r, errTokenInvalid)
-		return
-	}
-	passwords := changePasswordRequest{CurrentPassword: body.CurrentPassword, NewPassword: body.NewPassword}
-	if passwords.validate().WriteIfInvalid(w, r) {
-		return
-	}
-	pair, err := a.sessions.ChangePassword(r.Context(), ChangePasswordInput{
-		Claims:          token.Claims{Subject: id.String(), Version: *body.TokenVersion},
-		CurrentPassword: *body.CurrentPassword, NewPassword: *body.NewPassword,
-	})
-	writePair(w, r, http.StatusOK, pair, err)
+	register("POST /internal/v1/users/me/password", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := token.VerifyAuthorization(w, r, verifier, "X-User-Authorization")
+		if ok {
+			routes.changePasswordFor(w, r, claims, "")
+		}
+	}))
 }

@@ -6,15 +6,18 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/nuttakulsv/go-starter-production/internal/app"
@@ -63,6 +66,15 @@ func run() (err error) {
 			return err
 		}
 	}
+	if *split {
+		var random [32]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return err
+		}
+		if err := os.Setenv("INTERNAL_TOKEN", base64.RawURLEncoding.EncodeToString(random[:])); err != nil {
+			return errors.New("could not configure internal token")
+		}
+	}
 	cfg, err := app.LoadConfig([]string{"-target=all"})
 	if err != nil {
 		return err
@@ -73,7 +85,14 @@ func run() (err error) {
 		identity.Target, identity.Port, identity.ManagementPort = app.TargetIdentity, 8090, 8091
 		api := cfg
 		api.Target, api.Port, api.ManagementPort = app.TargetAPI, 8080, 8081
-		api.IdentityURL = &url.URL{Scheme: "http", Host: "127.0.0.1:8090"}
+		host := identity.BindAddress
+		switch host {
+		case "", "0.0.0.0":
+			host = "127.0.0.1"
+		case "::":
+			host = "::1"
+		}
+		api.IdentityURL = &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(identity.Port))}
 		api.JWTPrivateKeyFile, api.JWTPublicKeysFile = "", ""
 		api.AdminEmail, api.AdminPassword = "", ""
 		group, splitCtx := errgroup.WithContext(ctx)

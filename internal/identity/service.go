@@ -42,6 +42,8 @@ type ChangePasswordInput struct {
 	Claims          token.Claims
 	CurrentPassword string
 	NewPassword     string
+	// UserAuthorization carries the original bearer header for split-mode forwarding.
+	UserAuthorization string `json:"-"`
 }
 
 // Metrics contains optional concurrency-safe counter callbacks.
@@ -264,7 +266,7 @@ func (s *Service) ChangePassword(ctx context.Context, input ChangePasswordInput)
 	u, err := scanUser(s.pool.QueryRow(lookupCtx, "SELECT "+userColumns+" FROM users WHERE id = $1", claims.Subject))
 	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
-		return TokenPair{}, errUserGone
+		return TokenPair{}, errTokenInvalid
 	}
 	if err != nil {
 		return TokenPair{}, err

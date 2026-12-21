@@ -38,6 +38,9 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) (err 
 	if cfg.Target == TargetAPI && cfg.IdentityURL == nil {
 		return errors.New("IDENTITY_URL is required for the api target")
 	}
+	if err := validateInternalToken(cfg.Target, cfg.InternalToken); err != nil {
+		return err
+	}
 	startupCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	logger := observe.NewLogger(os.Stderr, cfg.LogLevel)
@@ -75,7 +78,7 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) (err 
 	if cfg.Target == TargetAPI {
 		client := identity.NewHTTPClient()
 		defer client.CloseIdleConnections()
-		remote := identity.NewClient(cfg.IdentityURL, client)
+		remote := identity.NewClient(cfg.IdentityURL, client, cfg.InternalToken)
 		sessions = remote
 		cache := token.NewRemoteCache(cfg.IdentityURL, client)
 		defer cache.Wait()
@@ -91,7 +94,7 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) (err 
 	}
 	if cfg.Target == TargetIdentity {
 		registerHealth(mux.Handle, h)
-		identity.RegisterPrivateRoutes(mux.Handle, sessions)
+		identity.RegisterPrivateRoutes(mux.Handle, sessions, verifier)
 		mux.Handle("GET /.well-known/jwks.json", verifier)
 	} else {
 		registerPublicRoutes(mux.Handle, cfg, h, sessions, verifier)
@@ -123,15 +126,13 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) (err 
 		handler = limiter.Middleware(handler)
 	}
 	handler = httpx.BodyLimit(cfg.BodyLimit, handler)
-	if cfg.Target != TargetIdentity {
+	if cfg.Target == TargetIdentity {
+		handler = identity.AuthenticateWorkload(cfg.InternalToken, handler)
+	} else {
 		handler = httpx.CORS(cfg.CORSOrigins, handler)
 	}
 	if public == nil {
-		host := ""
-		if cfg.Target == TargetIdentity && cfg.AppEnv == "dev" {
-			host = "127.0.0.1"
-		}
-		public, err = new(net.ListenConfig).Listen(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(cfg.Port)))
+		public, err = new(net.ListenConfig).Listen(ctx, "tcp", net.JoinHostPort(cfg.BindAddress, strconv.Itoa(cfg.Port)))
 		if err != nil {
 			return fmt.Errorf("public listener: %w", err)
 		}

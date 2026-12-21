@@ -47,7 +47,7 @@ func TestConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.AppEnv != "dev" || cfg.Target != TargetAll || cfg.Port != 8080 || cfg.ManagementPort != 8081 ||
+	if cfg.AppEnv != "dev" || cfg.Target != TargetAll || cfg.Port != 8080 || cfg.ManagementPort != 8081 || cfg.BindAddress != "" || cfg.InternalToken != "" ||
 		cfg.LogLevel.String() != "INFO" || cfg.Database.MaxConns != 10 ||
 		cfg.AccessTokenTTL != 15*time.Minute || cfg.RefreshTokenTTL != 30*24*time.Hour ||
 		cfg.BodyLimit != 102400 || cfg.RateLimitMax != 100 || cfg.AuthRateLimitMax != 10 ||
@@ -67,6 +67,7 @@ func TestConfigOverrides(t *testing.T) {
 		"RATE_LIMIT_MAX": "9", "AUTH_RATE_LIMIT_MAX": "2", "SWAGGER_ENABLED": "true",
 		"ADMIN_EMAIL": " Admin@EXAMPLE.COM ", "ADMIN_PASSWORD": "😀😀😀😀",
 		"IDENTITY_URL": "http://localhost:9090", "MAX_IN_FLIGHT": "8", "HASH_CONCURRENCY": "1",
+		"BIND_ADDRESS": "127.0.0.1", "INTERNAL_TOKEN": strings.Repeat("t", 32),
 		"SHUTDOWN_PROPAGATION_DELAY": "0s",
 		"LOGGING_LEVEL_HTTP":         "WARN",
 		"MANAGEMENT_TRACING_ENABLED": "false",
@@ -77,6 +78,7 @@ func TestConfigOverrides(t *testing.T) {
 	}
 	if cfg.AppEnv != "prod" || cfg.TraceSamplingProbability != 0.1 || !cfg.SwaggerEnabled ||
 		cfg.Target != TargetAPI || cfg.Port != 1234 || cfg.ManagementPort != 1235 || cfg.LogLevel.String() != "DEBUG" ||
+		cfg.BindAddress != values["BIND_ADDRESS"] || cfg.InternalToken != values["INTERNAL_TOKEN"] ||
 		cfg.Database.Username != "user" || cfg.Database.Password != "secret" || cfg.Database.MaxConns != 3 ||
 		cfg.AccessTokenTTL != time.Second || cfg.RefreshTokenTTL != 48*time.Hour || cfg.BodyLimit != 2<<20 ||
 		cfg.TrustProxy != "native" || len(cfg.TrustedProxies) != 2 || cfg.AdminEmail != "admin@example.com" ||
@@ -100,6 +102,7 @@ func TestConfigReportsEveryProblemWithoutSecrets(t *testing.T) {
 	const shortPassword = "pw-1234"
 	const databaseSecret = "dbsecret-123"
 	const urlSecret = "urlsecret-123"
+	const internalSecret = "internal-secret-123"
 	values := map[string]string{
 		"APP_ENV": "staging", "TARGET": "all", "PORT": "invalid", "MANAGEMENT_PORT": "-1",
 		"LOG_LEVEL": "TRACE-invalid", "DATABASE_URL": "postgres://user:" + urlSecret + "@localhost:invalid/db",
@@ -108,6 +111,7 @@ func TestConfigReportsEveryProblemWithoutSecrets(t *testing.T) {
 		"TRUST_PROXY": "bad", "TRUSTED_PROXIES": "bad-cidr", "BODY_LIMIT": "9999999999999999999TB",
 		"RATE_LIMIT_MAX": "0", "AUTH_RATE_LIMIT_MAX": "-1", "SWAGGER_ENABLED": "maybe",
 		"ADMIN_EMAIL": "invalid", "ADMIN_PASSWORD": shortPassword, "IDENTITY_URL": "file:///secret",
+		"INTERNAL_TOKEN":       internalSecret,
 		"JWT_PUBLIC_KEYS_FILE": "/nonexistent", "MAX_IN_FLIGHT": "0", "HASH_CONCURRENCY": "0",
 		"SHUTDOWN_PROPAGATION_DELAY": "-1s",
 		"LOGGING_LEVEL_HTTP":         "invalid", "MANAGEMENT_TRACING_SAMPLING_PROBABILITY": "NaN", "MANAGEMENT_TRACING_ENABLED": "invalid",
@@ -128,7 +132,7 @@ func TestConfigReportsEveryProblemWithoutSecrets(t *testing.T) {
 	if !strings.Contains(message, "JWT_PRIVATE_KEY_FILE") {
 		t.Error("missing private key issue")
 	}
-	for _, secret := range []string{shortPassword, databaseSecret, urlSecret} {
+	for _, secret := range []string{shortPassword, databaseSecret, urlSecret, internalSecret} {
 		if strings.Contains(message, secret) {
 			t.Error("configuration error exposed a secret")
 		}
@@ -146,10 +150,53 @@ func TestConfigTargetRequirements(t *testing.T) {
 	}
 	cfg, err := parseValues(map[string]string{
 		"TARGET": "api", "DATABASE_URL": "postgres://localhost/starter", "IDENTITY_URL": "http://identity:8090",
+		"INTERNAL_TOKEN":       strings.Repeat("t", 32),
 		"JWT_PRIVATE_KEY_FILE": "/unmounted-private-key.pem", "JWT_PUBLIC_KEYS_FILE": "/unmounted-public-keys.json",
 	})
 	if err != nil || cfg.JWTPrivateKeyFile != "" || cfg.JWTPublicKeysFile != "" {
 		t.Fatalf("API must use only remote verification keys: %v", err)
+	}
+}
+
+func TestConfigInternalTokenPerTarget(t *testing.T) {
+	key := privateKeyFile(t)
+	for _, target := range []Target{TargetAll, TargetAPI, TargetIdentity} {
+		t.Run(string(target), func(t *testing.T) {
+			for _, test := range []struct {
+				name  string
+				value string
+				valid bool
+			}{
+				{"absent", "", target == TargetAll},
+				{"short", strings.Repeat("s", 31), false},
+				{"minimum", strings.Repeat("t", 32), true},
+				{"longer", strings.Repeat("a", 64), true},
+				{"invalid header", strings.Repeat("s", 32) + "\nsecret", false},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					values := map[string]string{
+						"TARGET": string(target), "DATABASE_URL": "postgres://localhost/starter",
+						"JWT_PRIVATE_KEY_FILE": key, "IDENTITY_URL": "http://identity:8090",
+					}
+					if test.value != "" {
+						values["INTERNAL_TOKEN"] = test.value
+					}
+					cfg, err := parseValues(values)
+					if test.valid {
+						if err != nil || cfg.InternalToken != test.value {
+							t.Fatal("valid token configuration rejected")
+						}
+						return
+					}
+					if err == nil || !strings.Contains(err.Error(), "INTERNAL_TOKEN") {
+						t.Fatal("missing token configuration error")
+					}
+					if test.value != "" && strings.Contains(err.Error(), test.value) {
+						t.Fatal("configuration error exposed the internal token")
+					}
+				})
+			}
+		})
 	}
 }
 

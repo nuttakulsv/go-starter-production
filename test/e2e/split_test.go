@@ -138,17 +138,76 @@ func TestSplitRateLimitOnlyAtAPI(t *testing.T) {
 	api.RateLimitMax, api.AuthRateLimitMax = 10, 4
 	base, _ := fixture(t, api)
 	awayFromMinuteBoundary()
-	logout := func(base, path string) reply {
+	logout := func(base, path, authorization string) reply {
 		return rawRequest("POST", base, path, strings.NewReader(`{"refreshToken":"unknown-token"}`),
-			map[string]string{"Content-Type": "application/json"})
+			map[string]string{"Content-Type": "application/json", "Authorization": authorization})
 	}
 	for range 4 {
-		expect(t, logout(base, "/v1/auth/logout"), 204, "")
+		expect(t, logout(base, "/v1/auth/logout", ""), 204, "")
 	}
-	expect(t, logout(base, "/v1/auth/logout"), 429, "TOO_MANY_REQUESTS")
+	expect(t, logout(base, "/v1/auth/logout", ""), 429, "TOO_MANY_REQUESTS")
 	// All requests arrive from the same client IP on identity's private listener.
 	for range 3 {
-		expect(t, logout(identityBase, "/internal/v1/auth/logout"), 204, "")
+		expect(t, logout(identityBase, "/internal/v1/auth/logout", "Bearer "+owner.InternalToken), 204, "")
 	}
-	expect(t, logout(identityBase, "/v1/auth/logout"), 404, "NOT_FOUND")
+	expect(t, logout(identityBase, "/v1/auth/logout", ""), 404, "NOT_FOUND")
+}
+
+func TestSplitPrivateAuthentication(t *testing.T) {
+	target := splitTopology(t)
+	identityBase, _ := fixture(t, target.owner)
+	apiBase := target.bases[0]
+	workload := "Bearer " + target.owner.InternalToken
+	for _, auth := range []string{"", "Bearer " + rand.Text(), workload} {
+		res := rawRequest("POST", identityBase, "/internal/v1/auth/logout", strings.NewReader(`{"refreshToken":"unknown-token"}`),
+			map[string]string{"Authorization": auth, "Content-Type": "application/json"})
+		if auth == workload {
+			expect(t, res, 204, "")
+		} else {
+			expect(t, res, 401, "AUTH_TOKEN_INVALID")
+		}
+	}
+	for _, path := range []string{"/health/live", "/health/ready", "/.well-known/jwks.json"} {
+		expect(t, rawRequest("GET", identityBase, path, nil, nil), 200, "")
+	}
+	registerUser := func(email, password string) string {
+		t.Helper()
+		pair := expectPair(t, rawRequest("POST", apiBase, "/v1/auth/register",
+			strings.NewReader(`{"email":"`+email+`","password":"`+password+`","name":"User"}`),
+			map[string]string{"Content-Type": "application/json"}), 201)
+		return bearer(pair)
+	}
+	victimEmail := uniqueEmail()
+	victimAuth := registerUser(victimEmail, originalPassword)
+	attackerAuth := registerUser(uniqueEmail(), "attacker-password")
+	me := rawRequest("GET", apiBase, "/v1/users/me", nil, map[string]string{"Authorization": victimAuth})
+	expect(t, me, 200, "")
+	var victim struct{ ID string }
+	if err := json.Unmarshal(me.body, &victim); err != nil || victim.ID == "" {
+		t.Fatal("victim account missing ID")
+	}
+	const passwordPath = "/internal/v1/users/me/password"
+	const newPassword = "changed-password"
+	body := `{"subject":"` + victim.ID + `","tokenVersion":0,"currentPassword":"` + originalPassword + `","newPassword":"` + newPassword + `"}`
+	privateChange := func(path, userAuthorization string) reply {
+		return rawRequest("POST", identityBase, path, strings.NewReader(body), map[string]string{
+			"Authorization": workload, "X-User-Authorization": userAuthorization, "Content-Type": "application/json",
+		})
+	}
+	expect(t, privateChange("/internal/v1/users/"+victim.ID+"/password", attackerAuth), 404, "NOT_FOUND")
+	expect(t, privateChange(passwordPath, ""), 401, "AUTH_TOKEN_MISSING")
+	expect(t, privateChange(passwordPath, attackerAuth), 403, "AUTH_INVALID_CREDENTIALS")
+	expect(t, rawRequest("GET", apiBase, "/v1/users/me", nil, map[string]string{"Authorization": victimAuth}), 200, "")
+	// The public API must forward its authenticated caller's token, even if a
+	// caller supplies a different X-User-Authorization header on the public request.
+	expectPair(t, rawRequest("POST", apiBase, "/v1/users/me/password", strings.NewReader(body), map[string]string{
+		"Authorization": victimAuth, "X-User-Authorization": attackerAuth, "Content-Type": "application/json",
+	}), 200)
+	expect(t, privateChange(passwordPath, victimAuth), 401, "AUTH_TOKEN_INVALID")
+	login := func(password string) reply {
+		return rawRequest("POST", apiBase, "/v1/auth/login", strings.NewReader(`{"email":"`+victimEmail+`","password":"`+password+`"}`),
+			map[string]string{"Content-Type": "application/json"})
+	}
+	expect(t, login(originalPassword), 401, "AUTH_INVALID_CREDENTIALS")
+	expectPair(t, login(newPassword), 200)
 }

@@ -82,7 +82,7 @@ func TestObservabilityMetricsAndManagement(t *testing.T) {
 		expect(t, rawRequest("GET", admin, "/actuator/health/liveness", nil, nil), 200, "")
 		expect(t, rawRequest("GET", admin, "/actuator/health/readiness", nil, nil), 200, "")
 
-		// Identity's private change-password path contains a real user UUID.
+		// Metrics must exclude the authenticated user's ID and credentials.
 		me := rawRequest("GET", base, "/v1/users/me", nil, map[string]string{"Authorization": bearer(pair)})
 		expect(t, me, 200, "")
 		var account struct{ ID string }
@@ -114,8 +114,8 @@ func TestObservabilityMetricsAndManagement(t *testing.T) {
 		}
 		if cfg.Target == app.TargetAPI {
 			requireSeries(t, publicMetrics, zeroes...)
-			requireSeries(t, ownerMetrics, `http_server_requests_seconds_count{method="POST",route="/internal/v1/users/{id}/password",status="200"} 1`)
-			if strings.Contains(ownerMetrics, account.ID) || strings.Contains(ownerMetrics, pair.AccessToken) {
+			requireSeries(t, ownerMetrics, `http_server_requests_seconds_count{method="POST",route="/internal/v1/users/me/password",status="200"} 1`)
+			if strings.Contains(ownerMetrics, account.ID) || strings.Contains(ownerMetrics, pair.AccessToken) || strings.Contains(ownerMetrics, cfg.InternalToken) {
 				t.Fatal("private metrics contain a raw ID or credential data")
 			}
 		}

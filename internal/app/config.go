@@ -39,6 +39,7 @@ const (
 type Config struct {
 	AppEnv                   string
 	Target                   Target
+	BindAddress              string
 	Port                     int
 	ManagementPort           int
 	LogLevel                 slog.Level
@@ -56,6 +57,7 @@ type Config struct {
 	AdminEmail               string
 	AdminPassword            string
 	IdentityURL              *url.URL
+	InternalToken            string
 	JWTPrivateKeyFile        string
 	JWTPublicKeysFile        string
 	MaxInFlight              int
@@ -178,6 +180,7 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 	default:
 		r.fail("TARGET", "must be all, api or identity")
 	}
+	cfg.BindAddress = r.value("BIND_ADDRESS", "")
 	cfg.Port = r.integer("PORT", 8080, 1, 65535)
 	cfg.ManagementPort = r.integer("MANAGEMENT_PORT", 8081, 1, 65535)
 	if cfg.Port == cfg.ManagementPort {
@@ -270,6 +273,10 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 	} else if cfg.Target == TargetAPI {
 		r.fail("IDENTITY_URL", "is required for the api target")
 	}
+	cfg.InternalToken = r.value("INTERNAL_TOKEN", "")
+	if err := validateInternalToken(cfg.Target, cfg.InternalToken); err != nil {
+		r.errs = append(r.errs, err)
+	}
 	cfg.JWTPrivateKeyFile = r.value("JWT_PRIVATE_KEY_FILE", "")
 	if cfg.Target == TargetAPI {
 		cfg.JWTPrivateKeyFile = ""
@@ -296,6 +303,22 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func validateInternalToken(target Target, value string) error {
+	if value == "" {
+		if target == TargetAPI || target == TargetIdentity {
+			return errors.New("INTERNAL_TOKEN: is required for the api and identity targets")
+		}
+		return nil
+	}
+	if len(value) < 32 {
+		return errors.New("INTERNAL_TOKEN: must be at least 32 characters")
+	}
+	if strings.IndexFunc(value, func(r rune) bool { return r <= ' ' || r >= 127 }) >= 0 {
+		return errors.New("INTERNAL_TOKEN: must contain only visible ASCII characters")
+	}
+	return nil
 }
 
 func isHTTPURL(u *url.URL) bool {

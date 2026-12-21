@@ -27,6 +27,8 @@ var (
 	errHashCapacity    = &Failure{Status: http.StatusServiceUnavailable, Code: "SERVICE_UNAVAILABLE", Detail: "Too many requests, try again later"}
 	errUserGone        = &Failure{Status: http.StatusNotFound, Code: "NOT_FOUND", Detail: "User no longer exists"}
 	errTokenInvalid    = &Failure{Status: http.StatusUnauthorized, Code: "AUTH_TOKEN_INVALID", Detail: "Invalid access token"}
+	errTokenExpired    = &Failure{Status: http.StatusUnauthorized, Code: "AUTH_TOKEN_EXPIRED", Detail: "Access token expired"}
+	errTokenMissing    = &Failure{Status: http.StatusUnauthorized, Code: "AUTH_TOKEN_MISSING", Detail: "Missing bearer token"}
 	errUnavailable     = &Failure{Status: http.StatusServiceUnavailable, Code: "SERVICE_UNAVAILABLE", Detail: "Identity service unavailable"}
 	errInternal        = &Failure{Status: http.StatusInternalServerError, Code: "INTERNAL_SERVER_ERROR", Detail: "Something went wrong on our side."}
 )

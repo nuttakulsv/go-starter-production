@@ -42,6 +42,35 @@ type AccessVerifier interface {
 	VerifyContext(context.Context, string, time.Time) (Claims, error)
 }
 
+// VerifyAuthorization verifies the bearer credential in a single header.
+// The caller must also check the returned claims against the current user version.
+func VerifyAuthorization(w http.ResponseWriter, r *http.Request, verifier AccessVerifier, headerName string) (Claims, bool) {
+	header := r.Header.Get(headerName)
+	if !strings.HasPrefix(strings.ToLower(header), "bearer") {
+		rejectBearer(w, r, "AUTH_TOKEN_MISSING", "Missing bearer token")
+		return Claims{}, false
+	}
+	matches := bearerPattern.FindStringSubmatch(header)
+	if matches == nil || len(r.Header.Values(headerName)) != 1 {
+		rejectBearer(w, r, "AUTH_TOKEN_INVALID", "Invalid access token")
+		return Claims{}, false
+	}
+	claims, err := verifier.VerifyContext(r.Context(), matches[1], time.Now())
+	if errors.Is(err, ErrUnavailable) {
+		writeUnavailable(w, r)
+		return Claims{}, false
+	}
+	if errors.Is(err, ErrExpired) {
+		rejectBearer(w, r, "AUTH_TOKEN_EXPIRED", "Access token expired")
+		return Claims{}, false
+	}
+	if err != nil {
+		rejectBearer(w, r, "AUTH_TOKEN_INVALID", "Invalid access token")
+		return Claims{}, false
+	}
+	return claims, true
+}
+
 // Bearer authenticates private routes before routing and checks the current
 // token version using the user's primary key.
 func Bearer(verifier AccessVerifier, pool *pgxpool.Pool, next http.Handler) http.Handler {
@@ -50,33 +79,14 @@ func Bearer(verifier AccessVerifier, pool *pgxpool.Pool, next http.Handler) http
 			next.ServeHTTP(w, r)
 			return
 		}
-		header := r.Header.Get("Authorization")
-		if !strings.HasPrefix(strings.ToLower(header), "bearer") {
-			rejectBearer(w, r, "AUTH_TOKEN_MISSING", "Missing bearer token")
-			return
-		}
-		matches := bearerPattern.FindStringSubmatch(header)
-		if matches == nil || len(r.Header.Values("Authorization")) != 1 {
-			rejectBearer(w, r, "AUTH_TOKEN_INVALID", "Invalid access token")
-			return
-		}
-		claims, err := verifier.VerifyContext(r.Context(), matches[1], time.Now())
-		if errors.Is(err, ErrUnavailable) {
-			writeUnavailable(w, r)
-			return
-		}
-		if errors.Is(err, ErrExpired) {
-			rejectBearer(w, r, "AUTH_TOKEN_EXPIRED", "Access token expired")
-			return
-		}
-		if err != nil {
-			rejectBearer(w, r, "AUTH_TOKEN_INVALID", "Invalid access token")
+		claims, ok := VerifyAuthorization(w, r, verifier, "Authorization")
+		if !ok {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		var version int32
-		err = pool.QueryRow(ctx, "SELECT token_version FROM users WHERE id = $1", claims.Subject).Scan(&version)
+		err := pool.QueryRow(ctx, "SELECT token_version FROM users WHERE id = $1", claims.Subject).Scan(&version)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && version != claims.Version) {
 			rejectBearer(w, r, "AUTH_TOKEN_INVALID", "Invalid access token")
 			return

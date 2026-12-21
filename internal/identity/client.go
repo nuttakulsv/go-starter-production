@@ -35,44 +35,45 @@ func NewHTTPClient() *http.Client {
 
 // Client implements Sessions over a fixed, private identity origin.
 type Client struct {
-	base *url.URL
-	http *http.Client
+	base          *url.URL
+	http          *http.Client
+	internalToken string
 }
 
 // NewClient constructs a session adapter using the application's shared client.
-func NewClient(base *url.URL, client *http.Client) *Client {
-	return &Client{base: base, http: client}
+func NewClient(base *url.URL, client *http.Client, internalToken string) *Client {
+	return &Client{base: base, http: client, internalToken: internalToken}
 }
 
 // Register delegates registration to identity.
 func (c *Client) Register(ctx context.Context, input RegisterInput) (TokenPair, error) {
-	return c.post(ctx, "/internal/v1/auth/register", input, http.StatusCreated)
+	return c.post(ctx, "/internal/v1/auth/register", input, http.StatusCreated, "")
 }
 
 // Login delegates credential verification to identity.
 func (c *Client) Login(ctx context.Context, input LoginInput) (TokenPair, error) {
-	return c.post(ctx, "/internal/v1/auth/login", input, http.StatusOK)
+	return c.post(ctx, "/internal/v1/auth/login", input, http.StatusOK, "")
 }
 
 // Refresh delegates token rotation to identity.
 func (c *Client) Refresh(ctx context.Context, raw string) (TokenPair, error) {
-	return c.post(ctx, "/internal/v1/auth/refresh", refreshRequest{RefreshToken: &raw}, http.StatusOK)
+	return c.post(ctx, "/internal/v1/auth/refresh", refreshRequest{RefreshToken: &raw}, http.StatusOK, "")
 }
 
 // Logout delegates refresh family revocation to identity.
 func (c *Client) Logout(ctx context.Context, raw string) error {
-	_, err := c.post(ctx, "/internal/v1/auth/logout", refreshRequest{RefreshToken: &raw}, http.StatusNoContent)
+	_, err := c.post(ctx, "/internal/v1/auth/logout", refreshRequest{RefreshToken: &raw}, http.StatusNoContent, "")
 	return err
 }
 
-// ChangePassword passes the authenticated user ID and version to identity.
+// ChangePassword forwards the original user credential for identity to verify.
 func (c *Client) ChangePassword(ctx context.Context, input ChangePasswordInput) (TokenPair, error) {
-	return c.post(ctx, "/internal/v1/users/"+url.PathEscape(input.Claims.Subject)+"/password", privatePasswordRequest{
-		CurrentPassword: &input.CurrentPassword, NewPassword: &input.NewPassword, TokenVersion: &input.Claims.Version,
-	}, http.StatusOK)
+	return c.post(ctx, "/internal/v1/users/me/password", changePasswordRequest{
+		CurrentPassword: &input.CurrentPassword, NewPassword: &input.NewPassword,
+	}, http.StatusOK, input.UserAuthorization)
 }
 
-func (c *Client) post(ctx context.Context, path string, input any, expected int) (TokenPair, error) {
+func (c *Client) post(ctx context.Context, path string, input any, expected int, userAuthorization string) (TokenPair, error) {
 	ctx, cancel := context.WithTimeout(ctx, sessionTimeout)
 	defer cancel()
 	var body bytes.Buffer
@@ -84,12 +85,16 @@ func (c *Client) post(ctx context.Context, path string, input any, expected int)
 	body.Truncate(body.Len() - 1) // Encoder appends a newline unnecessary on the wire.
 	// A non-rewindable, non-empty body prevents net/http from replaying a POST,
 	// even on a reused connection that failed before writing any bytes.
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base.JoinPath(path).String(), io.NopCloser(&body)) //nolint:gosec // path is a constant or a constant plus url.PathEscape(subject)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base.JoinPath(path).String(), io.NopCloser(&body)) //nolint:gosec // path is a constant
 	if err != nil {
 		return TokenPair{}, errUnavailable
 	}
 	req.ContentLength = int64(body.Len())
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.internalToken)
+	if userAuthorization != "" {
+		req.Header.Set("X-User-Authorization", userAuthorization)
+	}
 	propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(req.Header))
 	if id := httpx.RequestID(ctx); id != "" {
 		req.Header.Set("X-Request-Id", id)
@@ -123,7 +128,7 @@ func remoteFailure(status int, data []byte) error {
 		return errUnavailable
 	}
 	for _, failure := range []*Failure{errEmailTaken, errCredentials, errCurrentPassword, errRefreshInvalid,
-		errRefreshExpired, errRefreshReused, errUserGone, errTokenInvalid, errInternal} {
+		errRefreshExpired, errRefreshReused, errUserGone, errTokenInvalid, errTokenExpired, errTokenMissing, errInternal} {
 		if failure.Status == status && failure.Code == problem.ErrorCode {
 			return failure
 		}

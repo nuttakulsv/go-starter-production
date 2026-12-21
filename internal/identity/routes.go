@@ -152,11 +152,17 @@ func (a authRoutes) changePassword(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, "AUTH_TOKEN_MISSING", "Missing bearer token")
 		return
 	}
+	a.changePasswordFor(w, r, claims, r.Header.Get("Authorization"))
+}
+
+func (a authRoutes) changePasswordFor(w http.ResponseWriter, r *http.Request, claims token.Claims, userAuthorization string) {
 	var body changePasswordRequest
 	if !httpx.DecodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
 		return
 	}
-	pair, err := a.sessions.ChangePassword(r.Context(), ChangePasswordInput{Claims: claims, CurrentPassword: *body.CurrentPassword, NewPassword: *body.NewPassword})
+	pair, err := a.sessions.ChangePassword(r.Context(), ChangePasswordInput{
+		Claims: claims, CurrentPassword: *body.CurrentPassword, NewPassword: *body.NewPassword, UserAuthorization: userAuthorization,
+	})
 	writePair(w, r, http.StatusOK, pair, err)
 }
 
@@ -176,7 +182,7 @@ func writeFailure(w http.ResponseWriter, r *http.Request, err error) {
 		if failure.Status == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", "1")
 		}
-		if failure.Code == "AUTH_TOKEN_INVALID" {
+		if failure.Code == "AUTH_TOKEN_INVALID" || failure.Code == "AUTH_TOKEN_EXPIRED" || failure.Code == "AUTH_TOKEN_MISSING" {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 		}
 		httpx.WriteProblem(w, r, failure.Status, failure.Code, failure.Detail, failure.Issues...)

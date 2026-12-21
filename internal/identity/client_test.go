@@ -2,6 +2,8 @@ package identity
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +21,8 @@ import (
 
 type sessionTransport func(*http.Request) (*http.Response, error)
 
+const testInternalToken = "test-internal-workload-token-1234567890"
+
 func (f sessionTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func fakeClient(t *testing.T, transport sessionTransport) *Client {
@@ -29,7 +33,7 @@ func fakeClient(t *testing.T, transport sessionTransport) *Client {
 	}
 	client := NewHTTPClient()
 	client.Transport = transport
-	return NewClient(base, client)
+	return NewClient(base, client, testInternalToken)
 }
 
 type sessionStub struct {
@@ -66,16 +70,36 @@ func (s *sessionStub) ChangePassword(_ context.Context, input ChangePasswordInpu
 
 func TestPrivateSessionRoundTrip(t *testing.T) {
 	stub := &sessionStub{}
+	issuer, verifier := privateTestKeys(t)
+	claims := token.Claims{Subject: "f02a4099-5601-4ef3-ab5f-bda5706d16b3", Role: "user", Version: 3}
+	access, err := issuer.Issue(claims, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
-	RegisterPrivateRoutes(mux.Handle, stub)
-	handler := httpx.RequestIDs(httpx.ProblemMux(mux))
+	RegisterPrivateRoutes(mux.Handle, stub, verifier)
+	handler := httpx.RequestIDs(AuthenticateWorkload(testInternalToken, httpx.ProblemMux(mux)))
 	const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 	const requestID = "request-123"
 	var deadline time.Time
 	client := fakeClient(t, func(r *http.Request) (*http.Response, error) {
 		if r.Method != "POST" || r.URL.Host != "identity:8090" || r.GetBody != nil || r.ContentLength <= 0 ||
-			r.Header.Get("X-Request-Id") != requestID || r.Header.Get("traceparent") != traceparent {
-			t.Errorf("upstream request: %s %s %v (rewindable=%t)", r.Method, r.URL, r.Header, r.GetBody != nil)
+			r.Header.Get("X-Request-Id") != requestID || r.Header.Get("traceparent") != traceparent ||
+			r.Header.Get("Authorization") != "Bearer "+testInternalToken {
+			t.Errorf("incorrect upstream request metadata for %s %s", r.Method, r.URL)
+		}
+		if r.URL.Path == "/internal/v1/users/me/password" {
+			if r.Header.Get("X-User-Authorization") != "Bearer "+access {
+				t.Error("password change did not forward the user's bearer token")
+			}
+			data, err := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			if err != nil || string(data) != `{"currentPassword":"password","newPassword":"new-password"}` {
+				t.Fatal("password change forwarded unexpected body fields")
+			}
+			r.Body = io.NopCloser(strings.NewReader(string(data)))
+		} else if r.Header.Get("X-User-Authorization") != "" {
+			t.Error("unexpected user bearer token")
 		}
 		if d, ok := r.Context().Deadline(); !ok || !d.Equal(deadline) {
 			t.Errorf("deadline = %v, want %v", d, deadline)
@@ -95,8 +119,9 @@ func TestPrivateSessionRoundTrip(t *testing.T) {
 		registration := RegisterInput{Email: "user@example.com", Password: "password", Name: "สมชาย"}
 		login := LoginInput{Email: "user@example.com", Password: "password"}
 		change := ChangePasswordInput{
-			Claims:          token.Claims{Subject: "f02a4099-5601-4ef3-ab5f-bda5706d16b3", Version: 3},
+			Claims:          token.Claims{Subject: "d87ba5a0-985d-432d-a33d-4892438cbc9e", Version: 42},
 			CurrentPassword: "password", NewPassword: "new-password",
+			UserAuthorization: "Bearer " + access,
 		}
 		checkPair := func(pair TokenPair, err error) {
 			t.Helper()
@@ -111,23 +136,43 @@ func TestPrivateSessionRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkPair(client.ChangePassword(ctx, change))
+		change.Claims = claims
+		change.UserAuthorization = ""
 		if want := []any{registration, login, "refresh", "refresh", change}; !reflect.DeepEqual(stub.inputs, want) {
-			t.Fatalf("private service inputs = %+v, want %+v", stub.inputs, want)
+			t.Fatal("private service did not receive the expected inputs and verified claims")
 		}
 	})).ServeHTTP(httptest.NewRecorder(), req)
 }
 
+func privateTestKeys(t *testing.T) (*token.Issuer, *token.Verifier) {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := token.NewIssuer(key, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := token.NewVerifier(issuer.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return issuer, verifier
+}
+
 func TestClientFailureParity(t *testing.T) {
 	for _, want := range []*Failure{errEmailTaken, errCredentials, errCurrentPassword, errRefreshInvalid,
-		errRefreshExpired, errRefreshReused, errHashCapacity, errUserGone, errTokenInvalid, errInternal} {
+		errRefreshExpired, errRefreshReused, errHashCapacity, errUserGone, errTokenInvalid, errTokenExpired, errTokenMissing, errInternal} {
 		t.Run(want.Code+"/"+http.StatusText(want.Status), func(t *testing.T) {
 			stub := &sessionStub{err: want}
 			private := http.NewServeMux()
-			RegisterPrivateRoutes(private.Handle, stub)
+			RegisterPrivateRoutes(private.Handle, stub, nil)
+			handler := AuthenticateWorkload(testInternalToken, private)
 			client := fakeClient(t, func(r *http.Request) (*http.Response, error) {
 				defer r.Body.Close()
 				rec := httptest.NewRecorder()
-				private.ServeHTTP(rec, r)
+				handler.ServeHTTP(rec, r)
 				return rec.Result(), nil
 			})
 			invoke := func(sessions Sessions) *httptest.ResponseRecorder {
