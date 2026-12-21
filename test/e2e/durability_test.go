@@ -29,7 +29,9 @@ func digest(raw string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-func TestJWKS(t *testing.T) {
+func TestJWKS(t *testing.T) { forPublicTargets(t, testJWKS) }
+
+func testJWKS(t *testing.T) {
 	r := request(0, "GET", "/.well-known/jwks.json", nil, "Bearer ignored")
 	expect(t, r, 200, "")
 	var set struct {
@@ -47,6 +49,10 @@ func TestJWKS(t *testing.T) {
 }
 
 func TestRefreshDigestExpiryAndCleanup(t *testing.T) {
+	forPublicTargets(t, testRefreshDigestExpiryAndCleanup)
+}
+
+func testRefreshDigestExpiryAndCleanup(t *testing.T) {
 	ctx := localDB(t)
 	email := uniqueEmail()
 	pair := register(t, email, originalPassword)
@@ -77,7 +83,9 @@ func TestRefreshDigestExpiryAndCleanup(t *testing.T) {
 	expect(t, refresh(0, successor.RefreshToken), 401, "AUTH_REFRESH_REUSED")
 }
 
-func TestIssuanceRollback(t *testing.T) {
+func TestIssuanceRollback(t *testing.T) { forPublicTargets(t, testIssuanceRollback) }
+
+func testIssuanceRollback(t *testing.T) {
 	ctx := localDB(t)
 	rotationEmail := "rollback-" + uniqueEmail()
 	pair := register(t, rotationEmail, originalPassword)
@@ -119,7 +127,9 @@ func TestIssuanceRollback(t *testing.T) {
 	expectPair(t, refresh(0, pair.RefreshToken), 200)
 }
 
-func TestAdminSeedAndMetricHooks(t *testing.T) {
+func TestAdminSeedAndMetricHooks(t *testing.T) { forPublicTargets(t, testAdminSeedAndMetricHooks) }
+
+func testAdminSeedAndMetricHooks(t *testing.T) {
 	ctx := localDB(t)
 	issuer, err := token.NewIssuer(testKey, 15*time.Minute)
 	if err != nil {
@@ -199,7 +209,9 @@ func TestAdminSeedAndMetricHooks(t *testing.T) {
 
 // Two identity replicas starting together both try to create the admin; the
 // one that loses the insert must accept the winner's row, not fail startup.
-func TestConcurrentAdminSeed(t *testing.T) {
+func TestConcurrentAdminSeed(t *testing.T) { forPublicTargets(t, testConcurrentAdminSeed) }
+
+func testConcurrentAdminSeed(t *testing.T) {
 	ctx := localDB(t)
 	issuer, err := token.NewIssuer(testKey, 15*time.Minute)
 	if err != nil {

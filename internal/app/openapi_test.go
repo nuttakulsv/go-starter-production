@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/nuttakulsv/go-starter-production/internal/token"
 )
 
 func TestOpenAPIRoutes(t *testing.T) {
@@ -24,13 +26,17 @@ func TestOpenAPIRoutes(t *testing.T) {
 			documented[strings.ToUpper(method)+" "+path] = true
 		}
 	}
-	for _, docs := range []bool{true, false} {
+	for _, cfg := range []Config{
+		{Target: TargetAll, SwaggerEnabled: true}, {Target: TargetAll},
+		{Target: TargetAPI, SwaggerEnabled: true}, {Target: TargetAPI},
+	} {
+		docs := cfg.SwaggerEnabled
 		mux := http.NewServeMux()
 		registered := make(map[string]bool)
 		registerPublicRoutes(func(pattern string, handler http.Handler) {
 			mux.Handle(pattern, handler)
 			registered[pattern] = true
-		}, Config{Target: TargetAll, SwaggerEnabled: docs}, &health{}, nil, nil)
+		}, cfg, &health{}, nil, &token.Verifier{})
 		for pattern := range registered {
 			if !documented[pattern] {
 				t.Errorf("registered route %s is absent from OpenAPI", pattern)

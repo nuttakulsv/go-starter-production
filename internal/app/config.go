@@ -250,7 +250,9 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 		r.fail("IDENTITY_URL", "is required for the api target")
 	}
 	cfg.JWTPrivateKeyFile = r.value("JWT_PRIVATE_KEY_FILE", "")
-	if cfg.JWTPrivateKeyFile != "" {
+	if cfg.Target == TargetAPI {
+		cfg.JWTPrivateKeyFile = ""
+	} else if cfg.JWTPrivateKeyFile != "" {
 		if !validPrivateKey(cfg.JWTPrivateKeyFile) {
 			r.fail("JWT_PRIVATE_KEY_FILE", "must contain a readable PKCS#8 PEM Ed25519 private key")
 		}
@@ -258,7 +260,9 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 		r.fail("JWT_PRIVATE_KEY_FILE", "is required for the all and identity targets")
 	}
 	cfg.JWTPublicKeysFile = r.value("JWT_PUBLIC_KEYS_FILE", "")
-	if cfg.JWTPublicKeysFile != "" && !validPublicKeys(cfg.JWTPublicKeysFile) {
+	if cfg.Target == TargetAPI {
+		cfg.JWTPublicKeysFile = ""
+	} else if cfg.JWTPublicKeysFile != "" && !validPublicKeys(cfg.JWTPublicKeysFile) {
 		r.fail("JWT_PUBLIC_KEYS_FILE", "must contain a readable Ed25519 public JWK set")
 	}
 	cfg.MaxInFlight = r.integer("MAX_IN_FLIGHT", 64, 1, math.MaxInt32)

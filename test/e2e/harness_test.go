@@ -14,9 +14,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +36,28 @@ var (
 	testPool   *pgxpool.Pool
 	testKey    ed25519.PrivateKey
 	testConfig app.Config
+	topologies []topology
 )
+
+type topology struct {
+	name   string
+	bases  []string
+	config app.Config
+	owner  app.Config
+	pool   *pgxpool.Pool
+}
+
+// Public tests run sequentially for each topology; each has its own database
+// and two replicas, so the same assertions cover cross-pool session races.
+func forPublicTargets(t *testing.T, test func(*testing.T)) {
+	t.Helper()
+	for _, target := range topologies {
+		t.Run(target.name, func(t *testing.T) {
+			bases, testConfig, testPool = target.bases, target.config, target.pool
+			test(t)
+		})
+	}
+}
 
 func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
@@ -43,7 +66,7 @@ func TestMain(m *testing.M) {
 func runTests(m *testing.M) (code int) {
 	defer client.CloseIdleConnections()
 	if base := os.Getenv("BASE_URL"); base != "" {
-		bases = []string{strings.TrimRight(base, "/")}
+		topologies = []topology{{name: "external", bases: []string{strings.TrimRight(base, "/")}}}
 		return m.Run()
 	}
 	dir, err := os.MkdirTemp("", "starter-e2e-")
@@ -92,12 +115,12 @@ func runTests(m *testing.M) (code int) {
 		AdminEmail: "seed-admin@example.com", AdminPassword: originalPassword,
 		SwaggerEnabled: true, CORSOrigins: []string{"https://app.example.com"},
 	}
-	testConfig = cfg
 
-	// Independent all-target instances use separate pools; the same key and
-	// database model multiple issuer replicas.
+	// Each target is a real HTTP listener with an independent app.Run pool.
+	// Separate databases keep pagination, seed and durability assertions isolated.
 	ctx, cancel := context.WithCancel(context.Background())
 	var servers []<-chan error
+	var pools []*pgxpool.Pool
 	defer func() {
 		cancel()
 		client.CloseIdleConnections()
@@ -113,41 +136,108 @@ func runTests(m *testing.M) (code int) {
 				code = 1
 			}
 		}
+		for _, pool := range pools {
+			pool.Close()
+		}
 	}()
-
-	for i := 0; i < 2; i++ {
-		public, err := net.Listen("tcp4", "127.0.0.1:0")
+	start := func(cfg app.Config) (string, error) {
+		base, done, err := launch(ctx, cfg)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
+			return "", err
 		}
-		management, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			_ = public.Close()
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		base := "http://" + public.Addr().String()
-		done := make(chan error, 1)
 		servers = append(servers, done)
-		go func() {
-			done <- app.RunOnListeners(ctx, cfg, public, management)
-			close(done)
-		}()
-		if err := awaitReady(base, done); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		bases = append(bases, base)
+		return base, awaitReady(base, done)
 	}
-
-	testPool, err = postgres.Open(context.Background(), cfg.Database)
-	if err != nil {
+	setup := func() error {
+		all := topology{name: "all", config: cfg, owner: cfg}
+		for range 2 {
+			base, err := start(cfg)
+			if err != nil {
+				return err
+			}
+			all.bases = append(all.bases, base)
+		}
+		all.pool, err = postgres.Open(ctx, cfg.Database)
+		if err != nil {
+			return err
+		}
+		pools = append(pools, all.pool)
+		topologies = append(topologies, all)
+		if _, err := all.pool.Exec(ctx, "CREATE DATABASE starter_split"); err != nil {
+			return err
+		}
+		splitDB, err := url.Parse(db.URL())
+		if err != nil {
+			return err
+		}
+		splitDB.Path = "/starter_split"
+		owner := cfg
+		owner.Target = app.TargetIdentity
+		owner.Database.URL = splitDB.String()
+		firstIdentity, err := start(owner)
+		if err != nil {
+			return err
+		}
+		split := topology{name: "split", owner: owner}
+		split.pool, err = postgres.Open(ctx, owner.Database)
+		if err != nil {
+			return err
+		}
+		pools = append(pools, split.pool)
+		api := owner
+		api.Target = app.TargetAPI
+		api.JWTPrivateKeyFile, api.JWTPublicKeysFile = "", ""
+		api.AdminEmail, api.AdminPassword = "", ""
+		api.Database, err = restrictedDatabase(ctx, split.pool, owner.Database)
+		if err != nil {
+			return err
+		}
+		for i := range 2 {
+			identityBase := firstIdentity
+			if i != 0 {
+				identityBase, err = start(owner)
+				if err != nil {
+					return err
+				}
+			}
+			api.IdentityURL, err = url.Parse(identityBase)
+			if err != nil {
+				return err
+			}
+			base, err := start(api)
+			if err != nil {
+				return err
+			}
+			split.bases = append(split.bases, base)
+		}
+		split.config = api
+		topologies = append(topologies, split)
+		return nil
+	}
+	if err := setup(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	defer testPool.Close()
 	return m.Run()
+}
+
+func launch(ctx context.Context, cfg app.Config) (string, <-chan error, error) {
+	public, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, err
+	}
+	management, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		_ = public.Close()
+		return "", nil, err
+	}
+	base := "http://" + public.Addr().String()
+	done := make(chan error, 1)
+	go func() {
+		done <- app.RunOnListeners(ctx, cfg, public, management)
+		close(done)
+	}()
+	return base, done, nil
 }
 
 func awaitReady(base string, done <-chan error) error {
@@ -187,23 +277,21 @@ func startFixture(t *testing.T, configure func(*app.Config)) string {
 	}
 	cfg := testConfig
 	configure(&cfg)
-	public, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	management, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		_ = public.Close()
-		t.Fatal(err)
-	}
+	base, _ := fixture(t, cfg)
+	return base
+}
+
+// fixture starts an independently stoppable target for outage and limit tests.
+func fixture(t *testing.T, cfg app.Config) (string, func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	base := "http://" + public.Addr().String()
-	go func() {
-		done <- app.RunOnListeners(ctx, cfg, public, management)
-		close(done)
-	}()
-	t.Cleanup(func() {
+	base, done, err := launch(ctx, cfg)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+
+	stop := sync.OnceFunc(func() {
 		cancel()
 		client.CloseIdleConnections()
 		select {
@@ -215,10 +303,11 @@ func startFixture(t *testing.T, configure func(*app.Config)) string {
 			t.Error("fixture did not stop")
 		}
 	})
+	t.Cleanup(stop)
 	if err := awaitReady(base, done); err != nil {
 		t.Fatal(err)
 	}
-	return base
+	return base, stop
 }
 
 type reply struct {

@@ -68,7 +68,7 @@ func list(ctx context.Context, pool *pgxpool.Pool, page, limit int) (UserPage, e
 		_ = tx.Rollback(cleanup)
 	}()
 
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&result.Meta.Total); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT count(id) FROM users").Scan(&result.Meta.Total); err != nil {
 		return result, err
 	}
 	result.Meta.TotalPages = (result.Meta.Total + int64(limit) - 1) / int64(limit)

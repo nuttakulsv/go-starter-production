@@ -13,7 +13,9 @@ import (
 	"github.com/nuttakulsv/go-starter-production/internal/token"
 )
 
-func TestRegistrationAndLogin(t *testing.T) {
+func TestRegistrationAndLogin(t *testing.T) { forPublicTargets(t, testRegistrationAndLogin) }
+
+func testRegistrationAndLogin(t *testing.T) {
 	email := uniqueEmail()
 	pair := expectPair(t, post(0, "/v1/auth/register", map[string]string{
 		"email": "  " + strings.ToUpper(email) + " ", "password": originalPassword, "name": "  สมชาย  ",
@@ -48,6 +50,10 @@ func TestRegistrationAndLogin(t *testing.T) {
 }
 
 func TestRotationReplayLogoutAndIndependentFamilies(t *testing.T) {
+	forPublicTargets(t, testRotationReplayLogoutAndIndependentFamilies)
+}
+
+func testRotationReplayLogoutAndIndependentFamilies(t *testing.T) {
 	email := uniqueEmail()
 	first := register(t, email, originalPassword)
 	another := login(t, email, originalPassword)
@@ -75,7 +81,9 @@ func TestRotationReplayLogoutAndIndependentFamilies(t *testing.T) {
 	expect(t, logout(1, "made-up"), 204, "")
 }
 
-func TestBearerRejections(t *testing.T) {
+func TestBearerRejections(t *testing.T) { forPublicTargets(t, testBearerRejections) }
+
+func testBearerRejections(t *testing.T) {
 	pair := register(t, uniqueEmail(), originalPassword)
 	expectBearer(t, "", "AUTH_TOKEN_MISSING")
 	expectBearer(t, "Basic aaa", "AUTH_TOKEN_MISSING")
@@ -89,6 +97,10 @@ func TestBearerRejections(t *testing.T) {
 }
 
 func TestSignedExpiredAndVersionClaims(t *testing.T) {
+	forPublicTargets(t, testSignedExpiredAndVersionClaims)
+}
+
+func testSignedExpiredAndVersionClaims(t *testing.T) {
 	if testKey == nil {
 		t.Skip("requires local issuer key")
 	}
@@ -135,7 +147,9 @@ func TestSignedExpiredAndVersionClaims(t *testing.T) {
 	expectBearer(t, signed(), "AUTH_TOKEN_INVALID")
 }
 
-func TestAuthValidation(t *testing.T) {
+func TestAuthValidation(t *testing.T) { forPublicTargets(t, testAuthValidation) }
+
+func testAuthValidation(t *testing.T) {
 	r := post(0, "/v1/auth/register", map[string]string{"email": "not-an-email", "password": "short"}, "")
 	expect(t, r, 400, "VALIDATION_FAILED")
 	var problem httpx.Problem
@@ -164,6 +178,10 @@ func TestAuthValidation(t *testing.T) {
 }
 
 func TestPasswordChangeSignsOutEveryDevice(t *testing.T) {
+	forPublicTargets(t, testPasswordChangeSignsOutEveryDevice)
+}
+
+func testPasswordChangeSignsOutEveryDevice(t *testing.T) {
 	email := uniqueEmail()
 	phone := register(t, email, originalPassword)
 	laptop := login(t, email, originalPassword)
@@ -182,6 +200,10 @@ func TestPasswordChangeSignsOutEveryDevice(t *testing.T) {
 }
 
 func TestPasswordChangeWrongCurrentAndValidation(t *testing.T) {
+	forPublicTargets(t, testPasswordChangeWrongCurrentAndValidation)
+}
+
+func testPasswordChangeWrongCurrentAndValidation(t *testing.T) {
 	email := uniqueEmail()
 	pair := register(t, email, originalPassword)
 	r := changePassword(pair, "wrong-password", "another-horse-battery")

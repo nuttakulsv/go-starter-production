@@ -1,25 +1,32 @@
 package identity
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/nuttakulsv/go-starter-production/internal/httpx"
+)
 
 // Failure describes a business or capacity failure that can be returned over HTTP.
 type Failure struct {
 	Status int
 	Code   string
 	Detail string
+	Issues []httpx.FieldIssue
 }
 
 // Error returns the stable problem code.
 func (f *Failure) Error() string { return f.Code }
 
 var (
-	errEmailTaken      = &Failure{http.StatusConflict, "AUTH_EMAIL_TAKEN", "Email is already registered"}
-	errCredentials     = &Failure{http.StatusUnauthorized, "AUTH_INVALID_CREDENTIALS", "Invalid email or password"}
-	errCurrentPassword = &Failure{http.StatusForbidden, "AUTH_INVALID_CREDENTIALS", "Current password is incorrect"}
-	errRefreshInvalid  = &Failure{http.StatusUnauthorized, "AUTH_REFRESH_INVALID", "Unknown refresh token"}
-	errRefreshExpired  = &Failure{http.StatusUnauthorized, "AUTH_REFRESH_EXPIRED", "Refresh token expired"}
-	errRefreshReused   = &Failure{http.StatusUnauthorized, "AUTH_REFRESH_REUSED", "Refresh token was already used. All sessions from this sign-in have been revoked."}
-	errHashCapacity    = &Failure{http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Too many requests, try again later"}
-	errUserGone        = &Failure{http.StatusNotFound, "NOT_FOUND", "User no longer exists"}
-	errTokenInvalid    = &Failure{http.StatusUnauthorized, "AUTH_TOKEN_INVALID", "Invalid access token"}
+	errEmailTaken      = &Failure{Status: http.StatusConflict, Code: "AUTH_EMAIL_TAKEN", Detail: "Email is already registered"}
+	errCredentials     = &Failure{Status: http.StatusUnauthorized, Code: "AUTH_INVALID_CREDENTIALS", Detail: "Invalid email or password"}
+	errCurrentPassword = &Failure{Status: http.StatusForbidden, Code: "AUTH_INVALID_CREDENTIALS", Detail: "Current password is incorrect"}
+	errRefreshInvalid  = &Failure{Status: http.StatusUnauthorized, Code: "AUTH_REFRESH_INVALID", Detail: "Unknown refresh token"}
+	errRefreshExpired  = &Failure{Status: http.StatusUnauthorized, Code: "AUTH_REFRESH_EXPIRED", Detail: "Refresh token expired"}
+	errRefreshReused   = &Failure{Status: http.StatusUnauthorized, Code: "AUTH_REFRESH_REUSED", Detail: "Refresh token was already used. All sessions from this sign-in have been revoked."}
+	errHashCapacity    = &Failure{Status: http.StatusServiceUnavailable, Code: "SERVICE_UNAVAILABLE", Detail: "Too many requests, try again later"}
+	errUserGone        = &Failure{Status: http.StatusNotFound, Code: "NOT_FOUND", Detail: "User no longer exists"}
+	errTokenInvalid    = &Failure{Status: http.StatusUnauthorized, Code: "AUTH_TOKEN_INVALID", Detail: "Invalid access token"}
+	errUnavailable     = &Failure{Status: http.StatusServiceUnavailable, Code: "SERVICE_UNAVAILABLE", Detail: "Identity service unavailable"}
+	errInternal        = &Failure{Status: http.StatusInternalServerError, Code: "INTERNAL_SERVER_ERROR", Detail: "Something went wrong on our side."}
 )

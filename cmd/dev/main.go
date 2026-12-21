@@ -8,8 +8,10 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/nuttakulsv/go-starter-production/internal/app"
 	"github.com/nuttakulsv/go-starter-production/internal/localpg"
+	"golang.org/x/sync/errgroup"
 )
 
 func main() {
@@ -27,6 +30,14 @@ func main() {
 }
 
 func run() (err error) {
+	flags := flag.NewFlagSet("dev", flag.ContinueOnError)
+	split := flags.Bool("split", false, "run separate identity and API targets")
+	if err := flags.Parse(os.Args[1:]); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("expected only -split")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := os.MkdirAll(".data", 0700); err != nil {
@@ -56,6 +67,19 @@ func run() (err error) {
 		return err
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	if *split {
+		identity := cfg
+		identity.Target, identity.Port, identity.ManagementPort = app.TargetIdentity, 8090, 8091
+		api := cfg
+		api.Target, api.Port, api.ManagementPort = app.TargetAPI, 8080, 8081
+		api.IdentityURL = &url.URL{Scheme: "http", Host: "127.0.0.1:8090"}
+		api.JWTPrivateKeyFile, api.JWTPublicKeysFile = "", ""
+		api.AdminEmail, api.AdminPassword = "", ""
+		group, splitCtx := errgroup.WithContext(ctx)
+		group.Go(func() error { return app.Run(splitCtx, identity) })
+		group.Go(func() error { return app.Run(splitCtx, api) })
+		return group.Wait()
+	}
 	return app.Run(ctx, cfg)
 }
 

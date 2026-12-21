@@ -139,6 +139,13 @@ func TestConfigTargetRequirements(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "TARGET") {
 		t.Fatalf("invalid target validation: %v", err)
 	}
+	cfg, err := parseValues(map[string]string{
+		"TARGET": "api", "DATABASE_URL": "postgres://localhost/starter", "IDENTITY_URL": "http://identity:8090",
+		"JWT_PRIVATE_KEY_FILE": "/unmounted-private-key.pem", "JWT_PUBLIC_KEYS_FILE": "/unmounted-public-keys.json",
+	})
+	if err != nil || cfg.JWTPrivateKeyFile != "" || cfg.JWTPublicKeysFile != "" {
+		t.Fatalf("API must use only remote verification keys: %v", err)
+	}
 }
 
 func TestDotEnvPrecedence(t *testing.T) {

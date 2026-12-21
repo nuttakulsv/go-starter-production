@@ -37,9 +37,14 @@ func rejectBearer(w http.ResponseWriter, r *http.Request, code, detail string) {
 	httpx.WriteProblem(w, r, http.StatusUnauthorized, code, detail)
 }
 
+// AccessVerifier verifies access tokens using local or remote public keys.
+type AccessVerifier interface {
+	VerifyContext(context.Context, string, time.Time) (Claims, error)
+}
+
 // Bearer authenticates private routes before routing and checks the current
 // token version using the user's primary key.
-func Bearer(verifier *Verifier, pool *pgxpool.Pool, next http.Handler) http.Handler {
+func Bearer(verifier AccessVerifier, pool *pgxpool.Pool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if publicPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
@@ -55,7 +60,11 @@ func Bearer(verifier *Verifier, pool *pgxpool.Pool, next http.Handler) http.Hand
 			rejectBearer(w, r, "AUTH_TOKEN_INVALID", "Invalid access token")
 			return
 		}
-		claims, err := verifier.Verify(matches[1], time.Now())
+		claims, err := verifier.VerifyContext(r.Context(), matches[1], time.Now())
+		if errors.Is(err, ErrUnavailable) {
+			writeUnavailable(w, r)
+			return
+		}
 		if errors.Is(err, ErrExpired) {
 			rejectBearer(w, r, "AUTH_TOKEN_EXPIRED", "Access token expired")
 			return

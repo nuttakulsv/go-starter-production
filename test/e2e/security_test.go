@@ -12,7 +12,9 @@ import (
 	"github.com/go-jose/go-jose/v4"
 )
 
-func TestAttackBearerTokens(t *testing.T) {
+func TestAttackBearerTokens(t *testing.T) { forPublicTargets(t, testAttackBearerTokens) }
+
+func testAttackBearerTokens(t *testing.T) {
 	pair := register(t, uniqueEmail(), originalPassword)
 	parts := strings.Split(pair.AccessToken, ".")
 	if len(parts) != 3 {
@@ -84,6 +86,10 @@ func TestAttackBearerTokens(t *testing.T) {
 }
 
 func TestAttackRegistrationMassAssignment(t *testing.T) {
+	forPublicTargets(t, testAttackRegistrationMassAssignment)
+}
+
+func testAttackRegistrationMassAssignment(t *testing.T) {
 	const suppliedID = "00000000-0000-0000-0000-000000000001"
 	email := uniqueEmail()
 	pair := expectPair(t, post(0, "/v1/auth/register", map[string]string{
@@ -96,7 +102,9 @@ func TestAttackRegistrationMassAssignment(t *testing.T) {
 	expect(t, request(0, "GET", "/v1/users", nil, bearer(pair)), 403, "AUTH_FORBIDDEN")
 }
 
-func TestAttackJSONAndSQL(t *testing.T) {
+func TestAttackJSONAndSQL(t *testing.T) { forPublicTargets(t, testAttackJSONAndSQL) }
+
+func testAttackJSONAndSQL(t *testing.T) {
 	deep := strings.Repeat("[", 5000) + strings.Repeat("]", 5000)
 	req, err := http.NewRequest("POST", bases[0]+"/v1/auth/login", strings.NewReader(`{"email":`+deep+`}`))
 	if err != nil {

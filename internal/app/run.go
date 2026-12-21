@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/nuttakulsv/go-starter-production/internal/httpx"
 	"github.com/nuttakulsv/go-starter-production/internal/identity"
 	"github.com/nuttakulsv/go-starter-production/internal/postgres"
@@ -35,6 +34,9 @@ func RunOnListeners(ctx context.Context, cfg Config, public, management net.List
 }
 
 func run(ctx context.Context, cfg Config, public, management net.Listener) error {
+	if cfg.Target == TargetAPI && cfg.IdentityURL == nil {
+		return errors.New("IDENTITY_URL is required for the api target")
+	}
 	startupCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	pool, err := postgres.Open(startupCtx, cfg.Database)
@@ -51,42 +53,36 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 	h := &health{pool: pool}
 	mux := http.NewServeMux()
 	var sessions identity.Sessions
-	var verifier *token.Verifier
-	if cfg.Target == TargetAll {
-		key, err := token.LoadPrivateKey(cfg.JWTPrivateKeyFile)
+	var verifier keySource
+	if cfg.Target == TargetAPI {
+		client := identity.NewHTTPClient()
+		defer client.CloseIdleConnections()
+		remote := identity.NewClient(cfg.IdentityURL, client)
+		sessions = remote
+		cache := token.NewRemoteCache(cfg.IdentityURL, client)
+		defer cache.Wait()
+		verifier = cache
+		h.identityReady = remote.Ready
+	} else {
+		service, keys, err := localIdentity(startupCtx, cfg, pool)
 		if err != nil {
 			return err
 		}
-		issuer, err := token.NewIssuer(key, cfg.AccessTokenTTL)
-		if err != nil {
-			return err
-		}
-		keys := []jose.JSONWebKey{issuer.PublicKey()}
-		if cfg.JWTPublicKeysFile != "" {
-			extra, err := token.LoadPublicKeys(cfg.JWTPublicKeysFile)
-			if err != nil {
-				return err
-			}
-			keys = append(keys, extra...)
-		}
-		verifier, err = token.NewVerifier(keys...)
-		if err != nil {
-			return err
-		}
-		service, err := identity.New(startupCtx, pool, issuer, cfg.RefreshTokenTTL, cfg.HashConcurrency, identity.Metrics{})
-		if err != nil {
-			return err
-		}
-		if err := service.SeedAdmin(startupCtx, cfg.AdminEmail, cfg.AdminPassword); err != nil {
-			return err
-		}
-		sessions = service
+		sessions, verifier = service, keys
 	}
-	registerPublicRoutes(mux.Handle, cfg, h, sessions, verifier)
+	if cfg.Target == TargetIdentity {
+		registerHealth(mux.Handle, h)
+		identity.RegisterPrivateRoutes(mux.Handle, sessions)
+		mux.Handle("GET /.well-known/jwks.json", verifier)
+	} else {
+		registerPublicRoutes(mux.Handle, cfg, h, sessions, verifier)
+	}
 	handler := httpx.ProblemMux(mux)
-	if cfg.Target == TargetAll {
-		handler = httpx.SecurityHeaders(token.Bearer(verifier, pool, handler))
-		handler = httpx.Admission(cfg.MaxInFlight, handler)
+	if cfg.Target != TargetIdentity {
+		handler = token.Bearer(verifier, pool, handler)
+	}
+	handler = httpx.Admission(cfg.MaxInFlight, httpx.SecurityHeaders(handler))
+	if cfg.Target != TargetIdentity {
 		var trusted []netip.Prefix
 		if cfg.TrustProxy == "native" {
 			trusted = cfg.TrustedProxies
@@ -103,13 +99,17 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 			<-swept
 		}()
 		handler = limiter.Middleware(handler)
-		handler = httpx.BodyLimit(cfg.BodyLimit, handler)
+	}
+	handler = httpx.BodyLimit(cfg.BodyLimit, handler)
+	if cfg.Target != TargetIdentity {
 		handler = httpx.CORS(cfg.CORSOrigins, handler)
-	} else {
-		handler = httpx.SecurityHeaders(handler)
 	}
 	if public == nil {
-		public, err = new(net.ListenConfig).Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(cfg.Port)))
+		host := ""
+		if cfg.Target == TargetIdentity && cfg.AppEnv == "dev" {
+			host = "127.0.0.1"
+		}
+		public, err = new(net.ListenConfig).Listen(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(cfg.Port)))
 		if err != nil {
 			return fmt.Errorf("public listener: %w", err)
 		}
@@ -133,13 +133,17 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 		listenerServer{management, newServer(httpx.SecurityHeaders(httpx.ProblemMux(managementMux(h))))})
 }
 
-func registerPublicRoutes(register func(string, http.Handler), cfg Config, h *health, sessions identity.Sessions, verifier *token.Verifier) {
+func registerHealth(register func(string, http.Handler), h *health) {
 	register("GET /health/live", http.HandlerFunc(h.live))
 	register("GET /health/ready", http.HandlerFunc(h.ready))
+}
+
+func registerPublicRoutes(register func(string, http.Handler), cfg Config, h *health, sessions identity.Sessions, verifier keySource) {
+	registerHealth(register, h)
 	if cfg.SwaggerEnabled {
 		registerDocs(register)
 	}
-	if cfg.Target == TargetAll {
+	if cfg.Target == TargetAll || cfg.Target == TargetAPI {
 		identity.RegisterRoutes(register, sessions)
 		users.RegisterRoutes(register, h.pool)
 		register("GET /.well-known/jwks.json", verifier)

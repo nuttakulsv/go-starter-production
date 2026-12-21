@@ -12,6 +12,7 @@ linters:
       excludes:
         - G117 # TokenPair is meant to carry tokens in its JSON
         - G304 # files read are .env and key files named by the operator, never by a request
+        - G704 # outbound URLs come from IDENTITY_URL, set by the operator, never by a request
   exclusions:
     presets:
       - std-error-handling # unchecked Close/Remove/Print

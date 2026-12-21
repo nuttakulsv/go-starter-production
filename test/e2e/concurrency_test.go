@@ -32,7 +32,9 @@ func atOnce(n int, call func(int) reply) []reply {
 	return replies
 }
 
-func TestParallelRefresh(t *testing.T) {
+func TestParallelRefresh(t *testing.T) { forPublicTargets(t, testParallelRefresh) }
+
+func testParallelRefresh(t *testing.T) {
 	pair := register(t, uniqueEmail(), originalPassword)
 	replies := atOnce(parallel, func(i int) reply { return refresh(i, pair.RefreshToken) })
 	winners, losers := 0, 0
@@ -53,7 +55,9 @@ func TestParallelRefresh(t *testing.T) {
 	t.Logf("%d refreshes: %d win, %d reuse, successor revoked", parallel, winners, losers)
 }
 
-func TestReplayRace(t *testing.T) {
+func TestReplayRace(t *testing.T) { forPublicTargets(t, testReplayRace) }
+
+func testReplayRace(t *testing.T) {
 	email := uniqueEmail()
 	register(t, email, originalPassword)
 	wins, escaped := 0, 0
@@ -82,7 +86,9 @@ func TestReplayRace(t *testing.T) {
 	t.Logf("%d replay-vs-rotation rounds; %d rotations won, %d successors escaped revocation", rounds, wins, escaped)
 }
 
-func TestLogoutRace(t *testing.T) {
+func TestLogoutRace(t *testing.T) { forPublicTargets(t, testLogoutRace) }
+
+func testLogoutRace(t *testing.T) {
 	email := uniqueEmail()
 	register(t, email, originalPassword)
 	wins, escaped := 0, 0
@@ -116,7 +122,9 @@ func TestLogoutRace(t *testing.T) {
 	}
 }
 
-func TestPasswordChangeRace(t *testing.T) {
+func TestPasswordChangeRace(t *testing.T) { forPublicTargets(t, testPasswordChangeRace) }
+
+func testPasswordChangeRace(t *testing.T) {
 	email := uniqueEmail()
 	password := originalPassword
 	register(t, email, password)
@@ -179,7 +187,9 @@ func TestPasswordChangeRace(t *testing.T) {
 	t.Logf("%d password-change-vs-refresh rounds; %d rotations, %d refresh chains escaped invalidation", rounds, totalRotations, escaped)
 }
 
-func TestParallelRegistration(t *testing.T) {
+func TestParallelRegistration(t *testing.T) { forPublicTargets(t, testParallelRegistration) }
+
+func testParallelRegistration(t *testing.T) {
 	email := uniqueEmail()
 	replies := atOnce(parallel, func(i int) reply {
 		return post(i, "/v1/auth/register", map[string]string{

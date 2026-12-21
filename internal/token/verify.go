@@ -1,6 +1,7 @@
 package token
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -15,12 +16,32 @@ var ErrInvalid = errors.New("invalid access token")
 // ErrExpired indicates a signed access token outside the expiry tolerance.
 var ErrExpired = errors.New("access token expired")
 
+// ErrUnavailable indicates that no usable trusted key set is available.
+var ErrUnavailable = errors.New("identity service unavailable")
+
 // Verify checks the signature, required claims and timestamps with 60 seconds of skew.
 func (v *Verifier) Verify(raw string, now time.Time) (Claims, error) {
-	parsed, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.EdDSA})
-	if err != nil || len(parsed.Headers) != 1 {
-		return Claims{}, ErrInvalid
+	parsed, err := parseAccess(raw)
+	if err != nil {
+		return Claims{}, err
 	}
+	return v.verify(parsed, now)
+}
+
+// VerifyContext implements context-aware access verification for local keys.
+func (v *Verifier) VerifyContext(_ context.Context, raw string, now time.Time) (Claims, error) {
+	return v.Verify(raw, now)
+}
+
+func parseAccess(raw string) (*jwt.JSONWebToken, error) {
+	parsed, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.EdDSA})
+	if err != nil || len(parsed.Headers) != 1 || parsed.Headers[0].KeyID == "" {
+		return nil, ErrInvalid
+	}
+	return parsed, nil
+}
+
+func (v *Verifier) verify(parsed *jwt.JSONWebToken, now time.Time) (Claims, error) {
 	key, ok := v.keys[parsed.Headers[0].KeyID]
 	if !ok {
 		return Claims{}, ErrInvalid

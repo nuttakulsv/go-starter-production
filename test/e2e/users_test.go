@@ -55,7 +55,9 @@ func expectIssues(t *testing.T, r reply, want ...httpx.FieldIssue) {
 	}
 }
 
-func TestUserProfile(t *testing.T) {
+func TestUserProfile(t *testing.T) { forPublicTargets(t, testUserProfile) }
+
+func testUserProfile(t *testing.T) {
 	email := uniqueEmail()
 	pair := register(t, email, originalPassword)
 	auth := bearer(pair)
@@ -98,7 +100,9 @@ func TestUserProfile(t *testing.T) {
 	expect(t, patch(map[string]int{"name": 1}), 400, "BAD_REQUEST")
 }
 
-func TestDeletedUserAccessToken(t *testing.T) {
+func TestDeletedUserAccessToken(t *testing.T) { forPublicTargets(t, testDeletedUserAccessToken) }
+
+func testDeletedUserAccessToken(t *testing.T) {
 	ctx := localDB(t)
 	email := uniqueEmail()
 	pair := register(t, email, originalPassword)
@@ -126,7 +130,9 @@ func seededAdmin(t *testing.T) identity.TokenPair {
 	return login(t, "seed-admin@example.com", originalPassword)
 }
 
-func TestUserPagination(t *testing.T) {
+func TestUserPagination(t *testing.T) { forPublicTargets(t, testUserPagination) }
+
+func testUserPagination(t *testing.T) {
 	ctx := localDB(t)
 	admin := seededAdmin(t)
 	ids := make([]string, 0, 3)

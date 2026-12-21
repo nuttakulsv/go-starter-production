@@ -29,11 +29,15 @@ type authRoutes struct {
 // The password route expects the token.Bearer middleware on the public mux.
 func RegisterRoutes(register func(string, http.Handler), sessions Sessions) {
 	routes := authRoutes{sessions: sessions}
-	register("POST /v1/auth/register", http.HandlerFunc(routes.register))
-	register("POST /v1/auth/login", http.HandlerFunc(routes.login))
-	register("POST /v1/auth/refresh", http.HandlerFunc(routes.refresh))
-	register("POST /v1/auth/logout", http.HandlerFunc(routes.logout))
+	routes.registerAuth(register, "/v1")
 	register("POST /v1/users/me/password", http.HandlerFunc(routes.changePassword))
+}
+
+func (a authRoutes) registerAuth(register func(string, http.Handler), prefix string) {
+	register("POST "+prefix+"/auth/register", http.HandlerFunc(a.register))
+	register("POST "+prefix+"/auth/login", http.HandlerFunc(a.login))
+	register("POST "+prefix+"/auth/refresh", http.HandlerFunc(a.refresh))
+	register("POST "+prefix+"/auth/logout", http.HandlerFunc(a.logout))
 }
 
 type registerRequest struct {
@@ -176,10 +180,10 @@ func writeFailure(w http.ResponseWriter, r *http.Request, err error) {
 		if failure.Code == "AUTH_TOKEN_INVALID" {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 		}
-		httpx.WriteProblem(w, r, failure.Status, failure.Code, failure.Detail)
+		httpx.WriteProblem(w, r, failure.Status, failure.Code, failure.Detail, failure.Issues...)
 		return
 	}
 	// Database errors can include credential data in constraint diagnostics.
 	slog.Error("Identity operation failed", "requestId", httpx.RequestID(r.Context()))
-	httpx.WriteProblem(w, r, http.StatusInternalServerError, "", "Something went wrong on our side.")
+	httpx.WriteProblem(w, r, errInternal.Status, errInternal.Code, errInternal.Detail)
 }

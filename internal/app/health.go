@@ -11,8 +11,9 @@ import (
 )
 
 type health struct {
-	pool     *pgxpool.Pool
-	draining atomic.Bool
+	pool          *pgxpool.Pool
+	draining      atomic.Bool
+	identityReady func(context.Context) bool
 }
 
 func (h *health) live(w http.ResponseWriter, _ *http.Request) {
@@ -27,6 +28,9 @@ func (h *health) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 	defer cancel()
 	up := h.pool.Ping(ctx) == nil
+	if up && h.identityReady != nil {
+		up = h.identityReady(ctx)
+	}
 	writeHealth(w, up && !h.draining.Load())
 }
 

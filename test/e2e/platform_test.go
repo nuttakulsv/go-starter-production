@@ -29,6 +29,10 @@ func rawRequest(method, base, path string, body io.Reader, headers map[string]st
 }
 
 func TestPlatformHealthRoutingAndIDs(t *testing.T) {
+	forPublicTargets(t, testPlatformHealthRoutingAndIDs)
+}
+
+func testPlatformHealthRoutingAndIDs(t *testing.T) {
 	for _, path := range []string{"/health/live", "/health/ready"} {
 		r := request(0, "GET", path, nil, "")
 		expect(t, r, 200, "")
@@ -97,7 +101,9 @@ func expectCORS(t *testing.T, r reply) {
 	}
 }
 
-func TestPlatformCORSAndOpenAPI(t *testing.T) {
+func TestPlatformCORSAndOpenAPI(t *testing.T) { forPublicTargets(t, testPlatformCORSAndOpenAPI) }
+
+func testPlatformCORSAndOpenAPI(t *testing.T) {
 	if testPool == nil {
 		t.Skip("requires known CORS and Swagger settings")
 	}
@@ -145,7 +151,9 @@ func TestPlatformCORSAndOpenAPI(t *testing.T) {
 	}
 }
 
-func TestPlatformBodyBoundaries(t *testing.T) {
+func TestPlatformBodyBoundaries(t *testing.T) { forPublicTargets(t, testPlatformBodyBoundaries) }
+
+func testPlatformBodyBoundaries(t *testing.T) {
 	if testPool == nil {
 		t.Skip("requires known body limit and CORS settings")
 	}
@@ -184,7 +192,9 @@ func awayFromMinuteBoundary() {
 	}
 }
 
-func TestProductionSettings(t *testing.T) {
+func TestProductionSettings(t *testing.T) { forPublicTargets(t, testProductionSettings) }
+
+func testProductionSettings(t *testing.T) {
 	base := startFixture(t, func(cfg *app.Config) {
 		cfg.AuthRateLimitMax = 2
 		cfg.SwaggerEnabled = false
@@ -212,7 +222,9 @@ func TestProductionSettings(t *testing.T) {
 	expect(t, rawRequest("GET", base, "/docs", nil, nil), 404, "NOT_FOUND")
 }
 
-func TestParallelRateLimit(t *testing.T) {
+func TestParallelRateLimit(t *testing.T) { forPublicTargets(t, testParallelRateLimit) }
+
+func testParallelRateLimit(t *testing.T) {
 	base := startFixture(t, func(cfg *app.Config) {
 		cfg.RateLimitMax = 40
 	})
