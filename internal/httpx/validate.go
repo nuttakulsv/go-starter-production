@@ -12,6 +12,16 @@ import (
 // String fields are pointers so callers can distinguish null from empty.
 type Validation []FieldIssue
 
+// Name strips and validates a profile or registration name.
+func (v *Validation) Name(value *string) {
+	if value != nil {
+		*value = Strip(*value)
+	}
+	v.NotBlank("name", value)
+	v.Size("name", value, 0, 100)
+	v.NoControls("name", value)
+}
+
 // Add records a constraint violation without including the rejected value.
 func (v *Validation) Add(path, message string) {
 	*v = append(*v, FieldIssue{Path: path, Message: message})

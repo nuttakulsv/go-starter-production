@@ -188,7 +188,7 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 	cfg.Database = postgres.Config{
 		URL: r.value("DATABASE_URL", ""), Username: r.value("DATABASE_USERNAME", ""),
 		Password: r.value("DATABASE_PASSWORD", ""),
-		MaxConns: int32(r.integer("DATABASE_POOL_MAX", 10, 1, math.MaxInt32)),
+		MaxConns: int32(r.integer("DATABASE_POOL_MAX", 10, 1, math.MaxInt32)), //nolint:gosec // bounded to MaxInt32 by integer()
 	}
 	if _, err := cfg.Database.PoolConfig(); err != nil {
 		r.errs = append(r.errs, err)

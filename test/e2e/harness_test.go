@@ -29,10 +29,11 @@ import (
 )
 
 var (
-	bases    []string
-	client   = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 24}}
-	testPool *pgxpool.Pool
-	testKey  ed25519.PrivateKey
+	bases      []string
+	client     = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 24}}
+	testPool   *pgxpool.Pool
+	testKey    ed25519.PrivateKey
+	testConfig app.Config
 )
 
 func TestMain(m *testing.M) {
@@ -89,7 +90,9 @@ func runTests(m *testing.M) (code int) {
 		RateLimitMax: 1_000_000, AuthRateLimitMax: 1_000_000,
 		MaxInFlight: 128, BodyLimit: 102400,
 		AdminEmail: "seed-admin@example.com", AdminPassword: originalPassword,
+		SwaggerEnabled: true, CORSOrigins: []string{"https://app.example.com"},
 	}
+	testConfig = cfg
 
 	// Independent all-target instances use separate pools; the same key and
 	// database model multiple issuer replicas.
@@ -176,6 +179,48 @@ func awaitReady(base string, done <-chan error) error {
 	}
 }
 
+// startFixture isolates settings and rate counters from the shared replicas.
+func startFixture(t *testing.T, configure func(*app.Config)) string {
+	t.Helper()
+	if testPool == nil {
+		t.Skip("requires local application settings")
+	}
+	cfg := testConfig
+	configure(&cfg)
+	public, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	management, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		_ = public.Close()
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	base := "http://" + public.Addr().String()
+	go func() {
+		done <- app.RunOnListeners(ctx, cfg, public, management)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		client.CloseIdleConnections()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(35 * time.Second):
+			t.Error("fixture did not stop")
+		}
+	})
+	if err := awaitReady(base, done); err != nil {
+		t.Fatal(err)
+	}
+	return base
+}
+
 type reply struct {
 	status int
 	header http.Header
@@ -205,6 +250,10 @@ func request(replica int, method, path string, body any, authorization string) r
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
 	}
+	return send(req)
+}
+
+func send(req *http.Request) reply {
 	res, err := client.Do(req)
 	if err != nil {
 		return reply{err: err}

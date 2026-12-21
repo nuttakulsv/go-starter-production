@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"strings"
 
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -43,15 +44,11 @@ func requestID(r *http.Request) string {
 	return hex.EncodeToString(random[:])
 }
 
+const requestIDChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:-"
+
 func safeRequestID(id string) bool {
 	if len(id) == 0 || len(id) > 128 {
 		return false
 	}
-	for _, c := range id {
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
-			c == '_' || c == '.' || c == ':' || c == '-') {
-			return false
-		}
-	}
-	return true
+	return strings.Trim(id, requestIDChars) == ""
 }

@@ -40,16 +40,6 @@ func writeHealth(w http.ResponseWriter, up bool) {
 	_, _ = io.WriteString(w, `{"status":"DOWN"}`)
 }
 
-func publicMux(cfg Config, h *health) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health/live", h.live)
-	mux.HandleFunc("GET /health/ready", h.ready)
-	if cfg.SwaggerEnabled {
-		registerDocs(mux)
-	}
-	return mux
-}
-
 func managementMux(h *health) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /actuator/health", h.ready)

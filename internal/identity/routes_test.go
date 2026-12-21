@@ -74,7 +74,7 @@ func TestValidationAndHashCapacityResponses(t *testing.T) {
 	gate.waiting <- struct{}{}
 	sessions := &Service{passwords: gate}
 	mux := http.NewServeMux()
-	RegisterRoutes(mux, sessions)
+	RegisterRoutes(mux.Handle, sessions)
 	cases := []struct {
 		body   string
 		status int

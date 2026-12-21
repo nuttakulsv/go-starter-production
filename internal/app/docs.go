@@ -28,13 +28,13 @@ const docsHTML = `<!doctype html>
 </body>
 </html>`
 
-func registerDocs(mux *http.ServeMux) {
-	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
+func registerDocs(register func(string, http.Handler)) {
+	register("GET /docs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, docsHTML)
-	})
-	mux.HandleFunc("GET /docs/json", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	register("GET /docs/json", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(openAPI)
-	})
+	}))
 }

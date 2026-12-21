@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 )
@@ -20,7 +21,7 @@ func Recover(next http.Handler) http.Handler {
 		writer := &committedWriter{ResponseWriter: w}
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				if recovered == http.ErrAbortHandler {
+				if err, ok := recovered.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(http.ErrAbortHandler)
 				}
 				// Panic values can contain credentials or request payloads.

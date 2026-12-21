@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"mime"
 	"net/http"
-	"strings"
 
 	"github.com/nuttakulsv/go-starter-production/internal/httpx"
 	"github.com/nuttakulsv/go-starter-production/internal/token"
@@ -29,13 +27,13 @@ type authRoutes struct {
 
 // RegisterRoutes binds the public session and password change operations.
 // The password route expects the token.Bearer middleware on the public mux.
-func RegisterRoutes(mux *http.ServeMux, sessions Sessions) {
+func RegisterRoutes(register func(string, http.Handler), sessions Sessions) {
 	routes := authRoutes{sessions: sessions}
-	mux.HandleFunc("POST /v1/auth/register", routes.register)
-	mux.HandleFunc("POST /v1/auth/login", routes.login)
-	mux.HandleFunc("POST /v1/auth/refresh", routes.refresh)
-	mux.HandleFunc("POST /v1/auth/logout", routes.logout)
-	mux.HandleFunc("POST /v1/users/me/password", routes.changePassword)
+	register("POST /v1/auth/register", http.HandlerFunc(routes.register))
+	register("POST /v1/auth/login", http.HandlerFunc(routes.login))
+	register("POST /v1/auth/refresh", http.HandlerFunc(routes.refresh))
+	register("POST /v1/auth/logout", http.HandlerFunc(routes.logout))
+	register("POST /v1/users/me/password", http.HandlerFunc(routes.changePassword))
 }
 
 type registerRequest struct {
@@ -80,10 +78,7 @@ func (b *registerRequest) validate() httpx.Validation {
 	validateEmail(&v, b.Email)
 	v.Size("email", b.Email, 0, 254)
 	validatePassword(&v, "password", b.Password, 8)
-	normalize(b.Name, httpx.Strip)
-	v.NotBlank("name", b.Name)
-	v.Size("name", b.Name, 0, 100)
-	v.NoControls("name", b.Name)
+	v.Name(b.Name)
 	return v
 }
 
@@ -108,24 +103,9 @@ func (b *changePasswordRequest) validate() httpx.Validation {
 	return v
 }
 
-func decodeRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if contentType := r.Header.Get("Content-Type"); contentType != "" {
-		media, _, err := mime.ParseMediaType(contentType)
-		if err != nil || (media != "application/json" &&
-			!(strings.HasPrefix(media, "application/") && strings.HasSuffix(media, "+json"))) {
-			httpx.WriteProblem(w, r, http.StatusUnsupportedMediaType, "", "")
-			return false
-		}
-	} else if r.ContentLength != 0 {
-		httpx.WriteProblem(w, r, http.StatusUnsupportedMediaType, "", "")
-		return false
-	}
-	return httpx.DecodeJSON(w, r, dst)
-}
-
 func (a authRoutes) register(w http.ResponseWriter, r *http.Request) {
 	var body registerRequest
-	if !decodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
+	if !httpx.DecodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
 		return
 	}
 	pair, err := a.sessions.Register(r.Context(), RegisterInput{Email: *body.Email, Password: *body.Password, Name: *body.Name})
@@ -134,7 +114,7 @@ func (a authRoutes) register(w http.ResponseWriter, r *http.Request) {
 
 func (a authRoutes) login(w http.ResponseWriter, r *http.Request) {
 	var body loginRequest
-	if !decodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
+	if !httpx.DecodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
 		return
 	}
 	pair, err := a.sessions.Login(r.Context(), LoginInput{Email: *body.Email, Password: *body.Password})
@@ -143,7 +123,7 @@ func (a authRoutes) login(w http.ResponseWriter, r *http.Request) {
 
 func (a authRoutes) refresh(w http.ResponseWriter, r *http.Request) {
 	var body refreshRequest
-	if !decodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
+	if !httpx.DecodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
 		return
 	}
 	pair, err := a.sessions.Refresh(r.Context(), *body.RefreshToken)
@@ -152,7 +132,7 @@ func (a authRoutes) refresh(w http.ResponseWriter, r *http.Request) {
 
 func (a authRoutes) logout(w http.ResponseWriter, r *http.Request) {
 	var body refreshRequest
-	if !decodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
+	if !httpx.DecodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
 		return
 	}
 	if err := a.sessions.Logout(r.Context(), *body.RefreshToken); err != nil {
@@ -170,7 +150,7 @@ func (a authRoutes) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body changePasswordRequest
-	if !decodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
+	if !httpx.DecodeRequest(w, r, &body) || body.validate().WriteIfInvalid(w, r) {
 		return
 	}
 	pair, err := a.sessions.ChangePassword(r.Context(), ChangePasswordInput{Claims: claims, CurrentPassword: *body.CurrentPassword, NewPassword: *body.NewPassword})

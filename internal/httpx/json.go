@@ -6,10 +6,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"reflect"
 	"strings"
 )
+
+// DecodeRequest checks the JSON media type and decodes a complete request DTO.
+func DecodeRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if contentType := r.Header.Get("Content-Type"); contentType != "" {
+		media, _, err := mime.ParseMediaType(contentType)
+		json := media == "application/json" || strings.HasPrefix(media, "application/") && strings.HasSuffix(media, "+json")
+		if err != nil || !json {
+			WriteProblem(w, r, http.StatusUnsupportedMediaType, "", "")
+			return false
+		}
+	} else if r.ContentLength != 0 {
+		WriteProblem(w, r, http.StatusUnsupportedMediaType, "", "")
+		return false
+	}
+	return DecodeJSON(w, r, dst)
+}
 
 // DecodeJSON reads a complete JSON object into a request DTO. Unknown fields
 // are ignored; explicit DTO field names are matched case-sensitively.

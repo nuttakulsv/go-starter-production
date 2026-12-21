@@ -196,3 +196,31 @@ func TestAdminSeedAndMetricHooks(t *testing.T) {
 	// A different issuer must observe the committed family revocation.
 	expect(t, refresh(1, rotated.RefreshToken), 401, "AUTH_REFRESH_REUSED")
 }
+
+// Two identity replicas starting together both try to create the admin; the
+// one that loses the insert must accept the winner's row, not fail startup.
+func TestConcurrentAdminSeed(t *testing.T) {
+	ctx := localDB(t)
+	issuer, err := token.NewIssuer(testKey, 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const replicas = 4
+	svc, err := identity.New(ctx, testPool, issuer, 30*24*time.Hour, replicas, identity.Metrics{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	email := uniqueEmail()
+	errs := make(chan error, replicas)
+	for range replicas {
+		go func() { errs <- svc.SeedAdmin(ctx, email, originalPassword) }()
+	}
+	for range replicas {
+		if err := <-errs; err != nil {
+			t.Errorf("seed failed: %v", err)
+		}
+	}
+	if got := login(t, email, originalPassword); got.AccessToken == "" {
+		t.Fatal("seeded admin cannot sign in")
+	}
+}

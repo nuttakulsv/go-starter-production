@@ -1,0 +1,23 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+  settings:
+    gosec:
+      excludes:
+        - G117 # TokenPair is meant to carry tokens in its JSON
+        - G304 # files read are .env and key files named by the operator, never by a request
+  exclusions:
+    presets:
+      - std-error-handling # unchecked Close/Remove/Print
+    rules:
+      - path: _test\.go
+        linters: [noctx, errcheck, gosec]
+      # Dev and test launcher: its paths and ports come from the developer, not from requests.
+      - path: internal/localpg/
+        linters: [gosec, noctx]

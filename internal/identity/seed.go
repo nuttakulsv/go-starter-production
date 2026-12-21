@@ -20,18 +20,20 @@ func (s *Service) SeedAdmin(ctx context.Context, email, password string) error {
 	u, err := scanUser(s.pool.QueryRow(lookupCtx, "SELECT "+userColumns+" FROM users WHERE email = $1", email))
 	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
-		hash, err := s.passwords.hash(ctx, password)
-		if err != nil {
+		// Assign, never redeclare, err in this block: the check below must see the re-read's result.
+		var hash string
+		if hash, err = s.passwords.hash(ctx, password); err != nil {
 			return err
 		}
 		insertCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		tag, err := s.pool.Exec(insertCtx, `
+		tag, insertErr := s.pool.Exec(insertCtx, `
 			INSERT INTO users (email, name, password_hash, role) VALUES ($1, 'Admin', $2, 'admin')
 			ON CONFLICT (email) DO NOTHING`, email, hash)
-		if err != nil || tag.RowsAffected() == 1 {
-			return err
+		if insertErr != nil || tag.RowsAffected() == 1 {
+			return insertErr
 		}
+		// Another replica or a registration won the insert: apply the promotion rules to its row.
 		u, err = scanUser(s.pool.QueryRow(insertCtx, "SELECT "+userColumns+" FROM users WHERE email = $1", email))
 	}
 	if err != nil {

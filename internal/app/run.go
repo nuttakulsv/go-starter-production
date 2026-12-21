@@ -16,6 +16,7 @@ import (
 	"github.com/nuttakulsv/go-starter-production/internal/identity"
 	"github.com/nuttakulsv/go-starter-production/internal/postgres"
 	"github.com/nuttakulsv/go-starter-production/internal/token"
+	"github.com/nuttakulsv/go-starter-production/internal/users"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -48,8 +49,9 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 		}
 	}
 	h := &health{pool: pool}
-	mux := publicMux(cfg, h)
-	var handler http.Handler = httpx.ProblemMux(mux)
+	mux := http.NewServeMux()
+	var sessions identity.Sessions
+	var verifier *token.Verifier
 	if cfg.Target == TargetAll {
 		key, err := token.LoadPrivateKey(cfg.JWTPrivateKeyFile)
 		if err != nil {
@@ -67,20 +69,24 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 			}
 			keys = append(keys, extra...)
 		}
-		verifier, err := token.NewVerifier(keys...)
+		verifier, err = token.NewVerifier(keys...)
 		if err != nil {
 			return err
 		}
-		sessions, err := identity.New(startupCtx, pool, issuer, cfg.RefreshTokenTTL, cfg.HashConcurrency, identity.Metrics{})
+		service, err := identity.New(startupCtx, pool, issuer, cfg.RefreshTokenTTL, cfg.HashConcurrency, identity.Metrics{})
 		if err != nil {
 			return err
 		}
-		if err := sessions.SeedAdmin(startupCtx, cfg.AdminEmail, cfg.AdminPassword); err != nil {
+		if err := service.SeedAdmin(startupCtx, cfg.AdminEmail, cfg.AdminPassword); err != nil {
 			return err
 		}
-		identity.RegisterRoutes(mux, sessions)
-		mux.Handle("GET /.well-known/jwks.json", verifier)
-		handler = token.Bearer(verifier, pool, handler)
+		sessions = service
+	}
+	registerPublicRoutes(mux.Handle, cfg, h, sessions, verifier)
+	handler := httpx.ProblemMux(mux)
+	if cfg.Target == TargetAll {
+		handler = httpx.SecurityHeaders(token.Bearer(verifier, pool, handler))
+		handler = httpx.Admission(cfg.MaxInFlight, handler)
 		var trusted []netip.Prefix
 		if cfg.TrustProxy == "native" {
 			trusted = cfg.TrustedProxies
@@ -98,9 +104,12 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 		}()
 		handler = limiter.Middleware(handler)
 		handler = httpx.BodyLimit(cfg.BodyLimit, handler)
+		handler = httpx.CORS(cfg.CORSOrigins, handler)
+	} else {
+		handler = httpx.SecurityHeaders(handler)
 	}
 	if public == nil {
-		public, err = net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(cfg.Port)))
+		public, err = new(net.ListenConfig).Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(cfg.Port)))
 		if err != nil {
 			return fmt.Errorf("public listener: %w", err)
 		}
@@ -111,7 +120,7 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 		if cfg.AppEnv == "dev" {
 			managementHost = "127.0.0.1"
 		}
-		management, err = net.Listen("tcp", net.JoinHostPort(managementHost, strconv.Itoa(cfg.ManagementPort)))
+		management, err = new(net.ListenConfig).Listen(ctx, "tcp", net.JoinHostPort(managementHost, strconv.Itoa(cfg.ManagementPort)))
 		if err != nil {
 			return fmt.Errorf("management listener: %w", err)
 		}
@@ -121,11 +130,24 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 	slog.Info("Listening", "target", cfg.Target, "public", public.Addr().String(), "management", management.Addr().String())
 	return serve(ctx, h, cfg.ShutdownPropagationDelay,
 		listenerServer{public, newServer(handler)},
-		listenerServer{management, newServer(httpx.ProblemMux(managementMux(h)))})
+		listenerServer{management, newServer(httpx.SecurityHeaders(httpx.ProblemMux(managementMux(h))))})
+}
+
+func registerPublicRoutes(register func(string, http.Handler), cfg Config, h *health, sessions identity.Sessions, verifier *token.Verifier) {
+	register("GET /health/live", http.HandlerFunc(h.live))
+	register("GET /health/ready", http.HandlerFunc(h.ready))
+	if cfg.SwaggerEnabled {
+		registerDocs(register)
+	}
+	if cfg.Target == TargetAll {
+		identity.RegisterRoutes(register, sessions)
+		users.RegisterRoutes(register, h.pool)
+		register("GET /.well-known/jwks.json", verifier)
+	}
 }
 
 func newServer(handler http.Handler) *http.Server {
-	handler = httpx.RequestIDs(httpx.SecurityHeaders(httpx.Recover(handler)))
+	handler = httpx.RequestIDs(httpx.Recover(handler))
 	return &http.Server{
 		Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second,

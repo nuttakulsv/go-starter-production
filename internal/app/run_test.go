@@ -78,7 +78,7 @@ func runFixture(t *testing.T, pg *localpg.Postgres, docs bool) (string, string, 
 		AppEnv: "dev", Target: TargetAll, Port: publicPort, ManagementPort: managementPort,
 		Database: postgres.Config{URL: pg.URL(), MaxConns: 2}, SwaggerEnabled: docs,
 		ShutdownPropagationDelay: time.Second,
-		JWTPrivateKeyFile:        privateKeyFile(t), AccessTokenTTL: 15 * time.Minute, RefreshTokenTTL: 30 * 24 * time.Hour, HashConcurrency: 1, BodyLimit: 102400, RateLimitMax: 100, AuthRateLimitMax: 10,
+		JWTPrivateKeyFile:        privateKeyFile(t), AccessTokenTTL: 15 * time.Minute, RefreshTokenTTL: 30 * 24 * time.Hour, HashConcurrency: 1, BodyLimit: 102400, RateLimitMax: 100, AuthRateLimitMax: 10, MaxInFlight: 64,
 	}
 	go func() {
 		done <- Run(ctx, cfg)
@@ -190,7 +190,8 @@ func TestServeDrainsInFlight(t *testing.T) {
 	defer pool.Close()
 	listener := localListener(t)
 	h := &health{pool: pool}
-	mux := publicMux(Config{}, h)
+	mux := http.NewServeMux()
+	registerPublicRoutes(mux.Handle, Config{}, h, nil, nil)
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	mux.HandleFunc("GET /held", func(w http.ResponseWriter, r *http.Request) {
