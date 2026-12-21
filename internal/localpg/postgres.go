@@ -2,6 +2,7 @@
 package localpg
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +36,10 @@ func Start(dir string) (*Postgres, error) {
 		return nil, err
 	}
 	dataPath := filepath.Join(dir, "data")
+	password, err := clusterPassword(filepath.Join(dir, "password"))
+	if err != nil {
+		return nil, err
+	}
 	// The embedded launcher recreates data it considers incompatible. Guard
 	// existing clusters so an incompatible version or damaged marker fails safely.
 	if entries, err := os.ReadDir(dataPath); err == nil && len(entries) > 0 {
@@ -64,7 +69,7 @@ func Start(dir string) (*Postgres, error) {
 		Port(uint32(port)).
 		Database("starter").
 		Username("postgres").
-		Password("postgres").
+		Password(password).
 		RuntimePath(filepath.Join(dir, "runtime")).
 		DataPath(dataPath).
 		// One extracted copy of the binaries serves every cluster on the machine.
@@ -88,7 +93,7 @@ func Start(dir string) (*Postgres, error) {
 		return nil, fmt.Errorf("start embedded PostgreSQL: %w", err)
 	}
 	connectionURL := (&url.URL{
-		Scheme: "postgresql", User: url.UserPassword("postgres", "postgres"),
+		Scheme: "postgresql", User: url.UserPassword("postgres", password),
 		Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
 		Path: "/starter", RawQuery: "sslmode=disable",
 	}).String()
@@ -107,6 +112,18 @@ func (p *Postgres) Stop() error {
 		return nil
 	}
 	return err
+}
+
+// clusterPassword reads the cluster's password, creating a random one the first time.
+// Loopback is reachable by every local user, so a fixed password would not do.
+func clusterPassword(path string) (string, error) {
+	if b, err := os.ReadFile(path); err == nil {
+		return strings.TrimSpace(string(b)), nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	password := rand.Text()
+	return password, os.WriteFile(path, []byte(password), 0o600)
 }
 
 // sharedDir holds the extracted binaries: $EMBEDDED_POSTGRES_DIR, or the user cache directory.
