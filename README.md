@@ -31,7 +31,7 @@ It is the Go sibling of [springboot-starter-production](https://github.com/nutta
 | **Bounded resources** | A cap on concurrent requests, a separate queue for Argon2id (each hash takes 19 MiB), a sized PostgreSQL pool, per-IP rate limits, body limits and server timeouts. Past a limit the service answers `503` + `Retry-After` quickly instead of slowing down for everybody. |
 | **Errors** | Every failure, including 404/405 from the router and panics, is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem with a stable `errorCode` and the request id. |
 | **Observability** | JSON logs with request and trace ids, OpenTelemetry traces across the api → identity call, Prometheus metrics and pprof on a separate management port. |
-| **Tests** | 88 tests and fuzz targets, run with `-race`, against real PostgreSQL, over real HTTP, in both deployment shapes. |
+| **Tests** | About 90 tests, run with `-race` against real PostgreSQL over real HTTP in both deployment shapes, plus six fuzz targets and micro-benchmarks. |
 | **Delivery** | Distroless non-root image, CI with tests on the Go floor and latest, golangci-lint, govulncheck, Dependabot. |
 
 No framework, no ORM, no code generation, no dependency injection container. The direct dependencies are pgx, go-jose, x/crypto, x/text, x/sync, the Prometheus client and OpenTelemetry.
@@ -128,6 +128,21 @@ The tests that matter most start real servers on real ports against a real Postg
 The "without" column comes from deleting the lock and running the suite: a race test that passes either way proves nothing. (The last two rows hold without the lock on purpose: a conditional `UPDATE` and a unique index cover them.) The same process found a real bug while this starter was being written: two identity replicas seeding the admin account at the same moment made one of them fail to start. `TestConcurrentAdminSeed` reproduces it.
 
 Also covered: edited, unsigned, expired and wrong-key tokens; a refresh token used as an access token; access tokens issued before a password change; mass assignment of `role` and `id`; deeply nested JSON; identical answers for an unknown email and a wrong password; 100 simultaneous requests from one IP against a limit of 40 (exactly 40 pass); body sizes N-1, N and N+1 with and without `Content-Length`; trace ids across the private call; pprof only on the management port; leak-free shutdown checked with goleak.
+
+## Benchmarks
+
+`make bench` builds the release binary, starts it with an embedded PostgreSQL and drives it with `bench/` (64 virtual users, a warm-up, then three 20-second rounds per scenario; every virtual user has its own account). The numbers below come from the manual **Benchmark** workflow on GitHub's free runners (2 vCPUs shared by the server, PostgreSQL and the load generator), three runs. Runners differ (the fastest run did 2.6× the slowest on the cheapest route), so compare numbers only within one run, and expect several times more on a real server.
+
+| Scenario | ok req/s (median of 3 rounds, slowest–fastest run) | p99 latency | What it costs |
+|---|---|---|---|
+| `GET /health/live` | 16,900 – 43,700 | 5 – 12 ms | the full middleware stack, no database |
+| `GET /v1/users/me` | 3,200 – 6,800 | 18 – 33 ms | token verification, `token_version` check and the user row: two primary-key reads |
+| `POST /v1/auth/refresh` | 900 – 1,300 | 76 – 120 ms | a transaction with the per-user lock, seven statements, a new Ed25519 signature |
+| `POST /v1/auth/login` | 36 – 44 | 300 – 370 ms | Argon2id, two at a time on 2 CPUs; the other 63 virtual users get a fast `503` |
+
+**Overload.** The same runs then offer `/v1/users/me` twice the rate it just sustained, as an open model (arrivals do not wait for answers). The service kept serving 62–75% of its capacity with p99 under 100 ms and turned the rest away with `503` in single-digit milliseconds at the median; server memory stayed at 82–93 MiB. Rejection happens before logging, tracing and metrics on purpose: on a laptop that ordering served about 16,000 ok/s at 2× load against 9,500–13,500 with admission inside them.
+
+Run it yourself with `make bench`, or `sh bench/run.sh -duration 10s -c 32 -overload 2`; `DATABASE_URL` points it at your own PostgreSQL. `make pgo` captures a CPU profile under this load for [profile-guided optimisation](https://go.dev/doc/pgo) and `make pgo-compare` measures the difference; no profile is committed, because the right one is your own traffic's.
 
 ## Observability
 
