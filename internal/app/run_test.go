@@ -78,6 +78,7 @@ func runFixture(t *testing.T, pg *localpg.Postgres, docs bool) (string, string, 
 		AppEnv: "dev", Target: TargetAll, Port: publicPort, ManagementPort: managementPort,
 		Database: postgres.Config{URL: pg.URL(), MaxConns: 2}, SwaggerEnabled: docs,
 		ShutdownPropagationDelay: time.Second,
+		JWTPrivateKeyFile:        privateKeyFile(t), AccessTokenTTL: 15 * time.Minute, RefreshTokenTTL: 30 * 24 * time.Hour, HashConcurrency: 1, BodyLimit: 102400, RateLimitMax: 100, AuthRateLimitMax: 10,
 	}
 	go func() {
 		done <- Run(ctx, cfg)
@@ -121,7 +122,7 @@ func TestRunHealthDocsAndCleanStop(t *testing.T) {
 	if code, body := get(t, client, management, "/actuator/health"); code != 200 || body != `{"status":"UP"}` {
 		t.Fatalf("management health=%d %s", code, body)
 	}
-	if code, _ := get(t, client, public, "/actuator/health"); code != 404 {
+	if code, _ := get(t, client, public, "/actuator/health"); code != 401 {
 		t.Fatalf("management route on public listener: %d", code)
 	}
 	if code, body := get(t, client, public, "/docs"); code != 200 || !strings.Contains(body, "swagger-ui-dist@5.36.0") ||

@@ -7,17 +7,33 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/nuttakulsv/go-starter-production/internal/httpx"
+	"github.com/nuttakulsv/go-starter-production/internal/identity"
 	"github.com/nuttakulsv/go-starter-production/internal/postgres"
+	"github.com/nuttakulsv/go-starter-production/internal/token"
 	"golang.org/x/sync/errgroup"
 )
 
 // Run opens the database and starts the public and management listeners.
 // Cancellation initiates a graceful drain before the pool closes.
 func Run(ctx context.Context, cfg Config) error {
+	return run(ctx, cfg, nil, nil)
+}
+
+// RunOnListeners runs the application on already-bound public and management
+// listeners, transferring ownership of both to the application.
+func RunOnListeners(ctx context.Context, cfg Config, public, management net.Listener) error {
+	defer public.Close()
+	defer management.Close()
+	return run(ctx, cfg, public, management)
+}
+
+func run(ctx context.Context, cfg Config, public, management net.Listener) error {
 	startupCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	pool, err := postgres.Open(startupCtx, cfg.Database)
@@ -31,31 +47,85 @@ func Run(ctx context.Context, cfg Config) error {
 			return fmt.Errorf("database migration failed: %w", err)
 		}
 	}
-	public, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(cfg.Port)))
-	if err != nil {
-		return fmt.Errorf("public listener: %w", err)
-	}
-	defer public.Close()
-	managementHost := ""
-	if cfg.AppEnv == "dev" {
-		managementHost = "127.0.0.1"
-	}
-	management, err := net.Listen("tcp", net.JoinHostPort(managementHost, strconv.Itoa(cfg.ManagementPort)))
-	if err != nil {
-		return fmt.Errorf("management listener: %w", err)
-	}
-	defer management.Close()
-	cancel()
-
 	h := &health{pool: pool}
+	mux := publicMux(cfg, h)
+	var handler http.Handler = httpx.ProblemMux(mux)
+	if cfg.Target == TargetAll {
+		key, err := token.LoadPrivateKey(cfg.JWTPrivateKeyFile)
+		if err != nil {
+			return err
+		}
+		issuer, err := token.NewIssuer(key, cfg.AccessTokenTTL)
+		if err != nil {
+			return err
+		}
+		keys := []jose.JSONWebKey{issuer.PublicKey()}
+		if cfg.JWTPublicKeysFile != "" {
+			extra, err := token.LoadPublicKeys(cfg.JWTPublicKeysFile)
+			if err != nil {
+				return err
+			}
+			keys = append(keys, extra...)
+		}
+		verifier, err := token.NewVerifier(keys...)
+		if err != nil {
+			return err
+		}
+		sessions, err := identity.New(startupCtx, pool, issuer, cfg.RefreshTokenTTL, cfg.HashConcurrency, identity.Metrics{})
+		if err != nil {
+			return err
+		}
+		if err := sessions.SeedAdmin(startupCtx, cfg.AdminEmail, cfg.AdminPassword); err != nil {
+			return err
+		}
+		identity.RegisterRoutes(mux, sessions)
+		mux.Handle("GET /.well-known/jwks.json", verifier)
+		handler = token.Bearer(verifier, pool, handler)
+		var trusted []netip.Prefix
+		if cfg.TrustProxy == "native" {
+			trusted = cfg.TrustedProxies
+		}
+		limiter := httpx.NewRateLimiter(cfg.RateLimitMax, cfg.AuthRateLimitMax, trusted)
+		sweepCtx, stopSweep := context.WithCancel(ctx)
+		swept := make(chan struct{})
+		go func() {
+			defer close(swept)
+			limiter.Sweep(sweepCtx)
+		}()
+		defer func() {
+			stopSweep()
+			<-swept
+		}()
+		handler = limiter.Middleware(handler)
+		handler = httpx.BodyLimit(cfg.BodyLimit, handler)
+	}
+	if public == nil {
+		public, err = net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(cfg.Port)))
+		if err != nil {
+			return fmt.Errorf("public listener: %w", err)
+		}
+		defer public.Close()
+	}
+	if management == nil {
+		managementHost := ""
+		if cfg.AppEnv == "dev" {
+			managementHost = "127.0.0.1"
+		}
+		management, err = net.Listen("tcp", net.JoinHostPort(managementHost, strconv.Itoa(cfg.ManagementPort)))
+		if err != nil {
+			return fmt.Errorf("management listener: %w", err)
+		}
+		defer management.Close()
+	}
+	cancel()
 	slog.Info("Listening", "target", cfg.Target, "public", public.Addr().String(), "management", management.Addr().String())
 	return serve(ctx, h, cfg.ShutdownPropagationDelay,
-		listenerServer{public, newServer(publicMux(cfg, h))},
-		listenerServer{management, newServer(managementMux(h))})
+		listenerServer{public, newServer(handler)},
+		listenerServer{management, newServer(httpx.ProblemMux(managementMux(h)))})
 }
 
-func newServer(mux *http.ServeMux) *http.Server {
-	handler := httpx.RequestIDs(httpx.SecurityHeaders(httpx.Recover(httpx.ProblemMux(mux))))
+func newServer(handler http.Handler) *http.Server {
+	handler = httpx.RequestIDs(httpx.SecurityHeaders(httpx.Recover(handler)))
 	return &http.Server{
 		Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second,

@@ -3,10 +3,6 @@ package app
 
 import (
 	"bufio"
-	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/nuttakulsv/go-starter-production/internal/httpx"
 	"github.com/nuttakulsv/go-starter-production/internal/postgres"
+	"github.com/nuttakulsv/go-starter-production/internal/token"
 )
 
 // Target selects the responsibilities of this process.
@@ -299,34 +295,13 @@ func validOrigin(origin string) bool {
 }
 
 func validPrivateKey(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	block, rest := pem.Decode(data)
-	if block == nil || block.Type != "PRIVATE KEY" || strings.TrimSpace(string(rest)) != "" {
-		return false
-	}
-	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	_, ed := key.(ed25519.PrivateKey)
-	return err == nil && ed
+	_, err := token.LoadPrivateKey(path)
+	return err == nil
 }
 
 func validPublicKeys(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	var set jose.JSONWebKeySet
-	if err := json.Unmarshal(data, &set); err != nil || set.Keys == nil {
-		return false
-	}
-	for _, key := range set.Keys {
-		if _, ed := key.Key.(ed25519.PublicKey); !ed || !key.Valid() || !key.IsPublic() {
-			return false
-		}
-	}
-	return true
+	_, err := token.LoadPublicKeys(path)
+	return err == nil
 }
 
 func readDotEnv(path string) (map[string]string, error) {
