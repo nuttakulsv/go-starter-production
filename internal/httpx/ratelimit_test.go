@@ -81,8 +81,9 @@ func TestRateLimitKeysIPv6By64AndOverflowsInsteadOfRejecting(t *testing.T) {
 		full.counts[netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})] = rateCounts{}
 	}
 	var fresh netip.Addr
+	// 2^24 candidates: one lands in shard 0 whatever the random seed.
 	for i := 0; ; i++ {
-		fresh = netip.AddrFrom4([4]byte{192, 0, 2, byte(i)})
+		fresh = netip.AddrFrom4([4]byte{198, byte(i >> 16), byte(i >> 8), byte(i)})
 		if maphash.Comparable(l.seed, fresh)%uint64(len(l.shards)) == 0 {
 			break
 		}

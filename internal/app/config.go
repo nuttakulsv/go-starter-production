@@ -54,6 +54,8 @@ type Config struct {
 	RateLimitMax             int
 	AuthRateLimitMax         int
 	SwaggerEnabled           bool
+	PprofEnabled             bool
+	ManagementBindAddress    string
 	AdminEmail               string
 	AdminPassword            string
 	IdentityURL              *url.URL
@@ -236,6 +238,16 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 	if err != nil {
 		r.fail("SWAGGER_ENABLED", "must be a boolean")
 	}
+	// Profiles expose goroutine stacks and can pin a CPU for their duration: dev only unless asked for.
+	cfg.PprofEnabled, err = strconv.ParseBool(r.value("PPROF_ENABLED", strconv.FormatBool(cfg.AppEnv == "dev")))
+	if err != nil {
+		r.fail("PPROF_ENABLED", "must be a boolean")
+	}
+	managementBind := ""
+	if cfg.AppEnv == "dev" {
+		managementBind = "127.0.0.1"
+	}
+	cfg.ManagementBindAddress = r.value("MANAGEMENT_BIND_ADDRESS", managementBind)
 	cfg.TraceSamplingProbability = 1
 	if cfg.AppEnv == "prod" {
 		cfg.TraceSamplingProbability = 0.1

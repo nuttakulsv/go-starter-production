@@ -223,3 +223,27 @@ func TestDotEnvPrecedence(t *testing.T) {
 		t.Fatal("dotenv did not parse file")
 	}
 }
+
+func TestPprofAndManagementBindDefaults(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://localhost/starter", "JWT_PRIVATE_KEY_FILE": privateKeyFile(t)}
+	dev, err := parseValues(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dev.PprofEnabled || dev.ManagementBindAddress != "127.0.0.1" {
+		t.Fatalf("dev: pprof=%v bind=%q", dev.PprofEnabled, dev.ManagementBindAddress)
+	}
+	prod := map[string]string{"APP_ENV": "prod", "DATABASE_URL": "postgres://localhost/starter",
+		"JWT_PRIVATE_KEY_FILE": privateKeyFile(t)}
+	cfg, err := parseValues(prod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PprofEnabled || cfg.ManagementBindAddress != "" {
+		t.Fatalf("prod must not expose pprof by default: pprof=%v bind=%q", cfg.PprofEnabled, cfg.ManagementBindAddress)
+	}
+	prod["PPROF_ENABLED"] = "true"
+	if cfg, err = parseValues(prod); err != nil || !cfg.PprofEnabled {
+		t.Fatalf("explicit opt-in: %v %v", cfg.PprofEnabled, err)
+	}
+}

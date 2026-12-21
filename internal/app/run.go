@@ -139,11 +139,7 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) (err 
 		defer public.Close()
 	}
 	if management == nil {
-		managementHost := ""
-		if cfg.AppEnv == "dev" {
-			managementHost = "127.0.0.1"
-		}
-		management, err = new(net.ListenConfig).Listen(ctx, "tcp", net.JoinHostPort(managementHost, strconv.Itoa(cfg.ManagementPort)))
+		management, err = new(net.ListenConfig).Listen(ctx, "tcp", net.JoinHostPort(cfg.ManagementBindAddress, strconv.Itoa(cfg.ManagementPort)))
 		if err != nil {
 			return fmt.Errorf("management listener: %w", err)
 		}
@@ -151,7 +147,7 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) (err 
 	}
 	cancel()
 	logger.Info("Listening", "target", cfg.Target, "public", public.Addr().String(), "management", management.Addr().String())
-	admin := observe.AdminMux(h.live, h.ready, metrics)
+	admin := observe.AdminMux(h.live, h.ready, metrics, cfg.PprofEnabled)
 	return serve(ctx, h, cfg.ShutdownPropagationDelay,
 		listenerServer{public, newServer(observe.Instrument(mux, handler, tracer, metrics, logger, access, string(cfg.Target)))},
 		listenerServer{management, newServer(observe.Instrument(admin, httpx.SecurityHeaders(httpx.ProblemMux(admin)), tracer, metrics, logger, access, string(cfg.Target)))})

@@ -119,7 +119,7 @@ func runTests(m *testing.M) (code int) {
 		RateLimitMax: 1_000_000, AuthRateLimitMax: 1_000_000,
 		MaxInFlight: 128, BodyLimit: 102400,
 		AdminEmail: "seed-admin@example.com", AdminPassword: originalPassword,
-		SwaggerEnabled: true, CORSOrigins: []string{"https://app.example.com"},
+		SwaggerEnabled: true, PprofEnabled: true, CORSOrigins: []string{"https://app.example.com"},
 	}
 
 	// Each target is a real HTTP listener with an independent app.Run pool.

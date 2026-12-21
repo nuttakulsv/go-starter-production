@@ -205,3 +205,15 @@ func TestSamplerPrecedenceAndParentDecision(t *testing.T) {
 		t.Fatal("standard OTel sampler did not override probability")
 	}
 }
+
+func TestPprofIsOptIn(t *testing.T) {
+	ok := func(w http.ResponseWriter, _ *http.Request) {}
+	for _, enabled := range []bool{false, true} {
+		mux := AdminMux(ok, ok, NewMetrics(), enabled)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/debug/pprof/", nil))
+		if want := map[bool]int{false: 404, true: 200}[enabled]; rec.Code != want {
+			t.Fatalf("pprof enabled=%v: status %d, want %d", enabled, rec.Code, want)
+		}
+	}
+}
