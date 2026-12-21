@@ -20,10 +20,12 @@ ci: test lint vuln
 	go vet ./...
 
 key: .data/jwt.pem
-# World-readable so the container's uid 65532 can read the bind mount. Local use
-# only: in production the key comes from your secret store.
+# The file is 0644 so the container's uid 65532 can read the bind mount; .data is
+# 0700, so other users on this machine cannot reach it. Local use only: in
+# production the key comes from your secret store.
 .data/jwt.pem:
 	mkdir -p .data
+	chmod 700 .data
 	openssl genpkey -algorithm ed25519 -out $@
 	chmod 644 $@
 

@@ -123,7 +123,7 @@ services:
     profiles: [observability]
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports: ['9090:9090']
+    ports: ['127.0.0.1:9090:9090'] # no authentication: keep it off the network
     networks: [public, private]
 
   jaeger:
@@ -131,7 +131,7 @@ services:
     profiles: [observability]
     environment:
       JAEGER_LISTEN_HOST: 0.0.0.0
-    ports: ['16686:16686']
+    ports: ['127.0.0.1:16686:16686']
     networks: [public, private]
 
 networks:
