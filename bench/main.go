@@ -1,7 +1,7 @@
 // Command bench drives a running server with a fixed number of virtual users
 // (closed model) and, optionally, at a fixed arrival rate (open model).
 //
-//	go run ./bench -base http://localhost:8080 -duration 20s -c 64 -rate 4000
+//	go run ./bench -base http://localhost:8080 -duration 20s -c 64 -overload 2
 //
 // The server needs generous rate limits (bench/run.sh sets them).
 package main
@@ -189,7 +189,7 @@ func main() {
 	c := flag.Int("c", 64, "virtual users")
 	rounds := flag.Int("rounds", 3, "rounds per scenario")
 	only := flag.String("scenarios", "live,me,refresh,login", "comma-separated scenarios")
-	rate := flag.Int("rate", 0, "requests per second for an open-model overload run on /v1/users/me; 0 skips it")
+	overload := flag.Float64("overload", 0, "open-model run on /v1/users/me at this multiple of its measured rate; 0 skips it")
 	maxInFlight := flag.Int("max-in-flight", 2048, "open model: outstanding requests before arrivals are dropped")
 	flag.Parse()
 	base = strings.TrimRight(base, "/")
@@ -230,6 +230,7 @@ func main() {
 	fmt.Printf("%s, %d virtual users, %d × %s rounds\n\n", base, *c, *rounds, *duration)
 	fmt.Println("| scenario | ok req/s (median, min–max) | latency of ok responses | statuses |")
 	fmt.Println("|---|---|---|---|")
+	medians := map[string]float64{}
 	for _, name := range strings.Split(*only, ",") {
 		do, ok := scenarios[name]
 		if !ok {
@@ -245,12 +246,18 @@ func main() {
 			all.merge(r)
 		}
 		slices.Sort(rates)
+		medians[name] = rates[len(rates)/2]
 		fmt.Printf("| %s | %.0f (%.0f–%.0f) | %s | %s |\n", name, rates[len(rates)/2], rates[0], rates[len(rates)-1], latencies(all.ok), statuses(all.status))
 	}
 
-	if *rate > 0 {
-		r := open(*rate, *maxInFlight, *duration, scenarios["me"])
-		fmt.Printf("\nOverload, /v1/users/me at %d req/s for %s: %.0f ok/s; ok %s; rejected (429/503) %s; %s; %d arrivals dropped by the client\n",
-			*rate, *duration, r.rate(), latencies(r.ok), latencies(r.rejected), statuses(r.status), r.missed)
+	if *overload > 0 && medians["me"] > 0 {
+		rate := int(*overload * medians["me"])
+		// Open the connections first: a burst of new connections overflows the listen
+		// backlog (128 on macOS) and SYN retransmits would dominate the latencies.
+		closed(*maxInFlight, 2*time.Second, scenarios["live"])
+		r := open(rate, *maxInFlight, *duration, scenarios["me"])
+		fmt.Printf("\nOverload: /v1/users/me offered %d req/s (%.1f× its measured rate) for %s\n\n", rate, *overload, *duration)
+		fmt.Printf("- served: %.0f ok/s, %s\n- rejected (429/503): %s\n- statuses: %s\n- arrivals the client dropped (more than %d outstanding): %d\n",
+			r.rate(), latencies(r.ok), latencies(r.rejected), statuses(r.status), *maxInFlight, r.missed)
 	}
 }

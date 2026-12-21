@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the release binary, runs it against PostgreSQL and drives it with bench/main.go.
 #
-#   sh bench/run.sh [driver flags, e.g. -duration 10s -c 32 -rate 4000]
+#   sh bench/run.sh [driver flags, e.g. -duration 10s -c 32 -overload 2]
 #
 # DATABASE_URL (with DATABASE_USERNAME and DATABASE_PASSWORD) uses a server of
 # your own; without it an embedded PostgreSQL starts in .data/bench-postgres.

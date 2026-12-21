@@ -6,9 +6,9 @@ on:
       rounds:
         description: Rounds per scenario
         default: '3'
-      rate:
-        description: Requests per second for the overload run (0 skips it)
-        default: '20000'
+      overload:
+        description: Overload run at this multiple of the measured /v1/users/me rate (0 skips it)
+        default: '2'
 
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
             ~/.embedded-postgres-go
             ~/.cache/go-starter-production
           key: embedded-postgres-17.12.0-${{ runner.os }}-${{ runner.arch }}
-      - run: sh bench/run.sh -rounds "${{ inputs.rounds }}" -rate "${{ inputs.rate }}"
+      - run: sh bench/run.sh -rounds "${{ inputs.rounds }}" -overload "${{ inputs.overload }}"
       - run: cat .data/bench/report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
