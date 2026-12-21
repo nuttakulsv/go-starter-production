@@ -107,7 +107,7 @@ Each limit protects one resource, answers early, and shows up in the metrics.
 | Concurrent business requests per process (`MAX_IN_FLIGHT`) | 64 | `503 SERVICE_UNAVAILABLE`, `Retry-After: 1`. Health, metrics and readiness keep answering. |
 | Concurrent Argon2id hashes (`HASH_CONCURRENCY`) | min(2, CPUs), plus a queue of twice that | waits up to 100 ms, then `503`. A hash already running keeps its slot until it finishes, even if the client left. |
 | PostgreSQL connections per process (`DATABASE_POOL_MAX`) | 10 | waits within the request deadline. Passwords are hashed **before** a transaction starts, so no connection sits idle during the 19 MiB hash. |
-| Requests per IP per minute (`RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_MAX`) | 100, 10 for auth | `429` with seconds to the next minute. 64 lock shards; IPv6 counted per /64; a full shard puts new addresses in a shared overflow bucket instead of locking anyone out. |
+| Requests per IP per minute (`RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_MAX`) | 100, 10 for auth | `429` with seconds to the next minute. 64 lock shards; IPv6 counted per /64. Past 262,144 clients in a minute, newcomers are counted per /24 or /48, so one network's flood of fresh addresses shares a single budget while other networks keep theirs. |
 | Request body (`BODY_LIMIT`) | 100 KB | `413` before the body is read when `Content-Length` says so, while reading otherwise. |
 | Slow clients | header 5 s, body 15 s, write 20 s, idle 60 s, 32 KiB headers | the connection is closed. |
 

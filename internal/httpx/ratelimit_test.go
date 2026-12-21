@@ -1,7 +1,6 @@
 package httpx
 
 import (
-	"hash/maphash"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -59,7 +58,7 @@ func TestRateLimitWindowAndTrustedHops(t *testing.T) {
 	}
 }
 
-func TestRateLimitKeysIPv6By64AndOverflowsInsteadOfRejecting(t *testing.T) {
+func TestRateLimitKeysIPv6By64AndDegradesWhenFull(t *testing.T) {
 	l := NewRateLimiter(2, 2, nil)
 	// Rotating the low 64 bits must not buy a fresh budget.
 	for i, addr := range []string{"2001:db8::1", "2001:db8::2", "2001:db8::ffff:1"} {
@@ -74,24 +73,34 @@ func TestRateLimitKeysIPv6By64AndOverflowsInsteadOfRejecting(t *testing.T) {
 	if got := l.hit(netip.MustParseAddr("2001:db8:0:1::1"), false, 1); got != 0 {
 		t.Fatalf("another /64 must have its own budget, got %d", got)
 	}
-	// Fill one shard; a new client then shares the overflow budget but is not turned away.
-	full := &l.shards[0]
-	full.advance(1)
-	for i := range rateShardCapacity {
-		full.counts[netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})] = rateCounts{}
-	}
-	var fresh netip.Addr
-	// 2^24 candidates: one lands in shard 0 whatever the random seed.
-	for i := 0; ; i++ {
-		fresh = netip.AddrFrom4([4]byte{198, byte(i >> 16), byte(i >> 8), byte(i)})
-		if maphash.Comparable(l.seed, fresh)%uint64(len(l.shards)) == 0 {
-			break
+	// Once the shards are full, a newcomer is counted under its /24 or /48: one
+	// network's flood of fresh addresses shares one budget, other networks keep theirs.
+	l = NewRateLimiter(2, 2, nil)
+	l.capacity = [2]int{0, 64} // every shard already full of client keys
+	for _, c := range []struct {
+		addr string
+		want int
+	}{
+		{"198.51.100.1", 0}, {"198.51.100.2", 0}, {"198.51.100.3", http.StatusTooManyRequests},
+		{"203.0.113.9", 0},
+		{"2001:db8:1:2::1", 0}, {"2001:db8:1:3::1", 0}, {"2001:db8:1:4::1", http.StatusTooManyRequests},
+		{"2001:db8:2::1", 0},
+	} {
+		if got := l.hit(netip.MustParseAddr(c.addr), false, 1); got != c.want {
+			t.Fatalf("full shards, %s: got %d, want %d", c.addr, got, c.want)
 		}
 	}
-	if got := l.hit(fresh, false, 1); got != 0 {
-		t.Fatalf("new client on a full shard got %d, want it admitted via the overflow budget", got)
-	}
-	if _, ok := full.counts[fresh]; ok || full.counts[overflow].general != 1 {
-		t.Fatal("new client on a full shard should be counted in the overflow bucket")
+	// With the coarse keys full as well, newcomers share the overflow budget
+	// instead of being refused outright.
+	l = NewRateLimiter(2, 2, nil)
+	l.capacity = [2]int{0, 0}
+	for i, addr := range []string{"198.51.100.1", "203.0.113.9", "192.0.2.1"} {
+		want := 0
+		if i == 2 {
+			want = http.StatusTooManyRequests
+		}
+		if got := l.hit(netip.MustParseAddr(addr), false, 1); got != want {
+			t.Fatalf("overflow, %s: got %d, want %d", addr, got, want)
+		}
 	}
 }
