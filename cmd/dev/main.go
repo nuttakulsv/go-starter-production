@@ -36,14 +36,24 @@ func main() {
 func run() (err error) {
 	flags := flag.NewFlagSet("dev", flag.ContinueOnError)
 	split := flags.Bool("split", false, "run separate identity and API targets")
+	dbOnly := flags.String("db-only", "", "start only PostgreSQL with its data in this directory, print its URL and wait (used by bench/run.sh)")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return errors.New("expected only -split")
+		return errors.New("expected only -split or -db-only DIR")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *dbOnly != "" {
+		pg, err := localpg.Start(*dbOnly)
+		if err != nil {
+			return err
+		}
+		fmt.Println(pg.URL())
+		<-ctx.Done()
+		return pg.Stop()
+	}
 	if err := os.MkdirAll(".data", 0700); err != nil {
 		return err
 	}

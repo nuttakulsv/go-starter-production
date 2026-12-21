@@ -1,0 +1,36 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds per scenario
+        default: '3'
+      rate:
+        description: Requests per second for the overload run (0 skips it)
+        default: '20000'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Cache the embedded PostgreSQL binaries
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            ~/.cache/go-starter-production
+          key: embedded-postgres-17.12.0-${{ runner.os }}-${{ runner.arch }}
+      - run: sh bench/run.sh -rounds "${{ inputs.rounds }}" -rate "${{ inputs.rate }}"
+      - run: cat .data/bench/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-report
+          path: .data/bench/report.md

@@ -43,3 +43,31 @@ jobs:
           version: v2.16.0
       - name: Known vulnerabilities in reachable code
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Fuzz each target for 10 s
+        run: make fuzz
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    env:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      MANAGEMENT_TRACING_SAMPLING_PROBABILITY: '1.0' # the smoke test makes only a few requests
+      INTERNAL_TOKEN: ci-only-internal-token-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v7
+      - run: make key
+      - name: Monolith
+        run: |
+          docker compose --profile monolith --profile observability up --build --detach
+          sh scripts/smoke.sh http://localhost:8080 http://localhost:9090
+          for i in $(seq 1 30); do curl -fs http://localhost:16686/api/v3/services | grep -q go-starter-production && break; [ "$i" = 30 ] && exit 1; sleep 2; done
+          docker compose --profile monolith --profile observability down --volumes
+      - name: Split
+        run: |
+          docker compose --profile split --profile observability up --build --detach
+          sh scripts/smoke.sh http://localhost:8080 http://localhost:9090
+          if docker compose port identity 8090 2>/dev/null; then echo "identity must not publish a port"; exit 1; fi
+          for i in $(seq 1 30); do curl -fs http://localhost:16686/api/v3/services | grep -q go-starter-identity && break; [ "$i" = 30 ] && exit 1; sleep 2; done
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile monolith --profile split --profile observability logs
