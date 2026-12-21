@@ -81,6 +81,10 @@ func Start(dir string) (*Postgres, error) {
 		StartParameters(map[string]string{
 			"listen_addresses":        "127.0.0.1",
 			"unix_socket_directories": "",
+			// Commits do not wait for fsync: a slow disk (CI runners have multi-second
+			// spikes) cannot stall a request, and an OS crash loses at most the last
+			// fraction of a second of dev data, never consistency.
+			"synchronous_commit": "off",
 		}).
 		Logger(io.Discard)
 	server := embeddedpostgres.NewDatabase(config)
