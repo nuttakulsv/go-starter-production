@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"hash/maphash"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -55,5 +56,41 @@ func TestRateLimitWindowAndTrustedHops(t *testing.T) {
 		if got := limiter.hit(ip, test.auth, test.minute); got != test.want {
 			t.Fatalf("limit result %d, want %d", got, test.want)
 		}
+	}
+}
+
+func TestRateLimitKeysIPv6By64AndOverflowsInsteadOfRejecting(t *testing.T) {
+	l := NewRateLimiter(2, 2, nil)
+	// Rotating the low 64 bits must not buy a fresh budget.
+	for i, addr := range []string{"2001:db8::1", "2001:db8::2", "2001:db8::ffff:1"} {
+		want := 0
+		if i == 2 {
+			want = http.StatusTooManyRequests
+		}
+		if got := l.hit(netip.MustParseAddr(addr), false, 1); got != want {
+			t.Fatalf("%s: got %d, want %d", addr, got, want)
+		}
+	}
+	if got := l.hit(netip.MustParseAddr("2001:db8:0:1::1"), false, 1); got != 0 {
+		t.Fatalf("another /64 must have its own budget, got %d", got)
+	}
+	// Fill one shard; a new client then shares the overflow budget but is not turned away.
+	full := &l.shards[0]
+	full.advance(1)
+	for i := range rateShardCapacity {
+		full.counts[netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})] = rateCounts{}
+	}
+	var fresh netip.Addr
+	for i := 0; ; i++ {
+		fresh = netip.AddrFrom4([4]byte{192, 0, 2, byte(i)})
+		if maphash.Comparable(l.seed, fresh)%uint64(len(l.shards)) == 0 {
+			break
+		}
+	}
+	if got := l.hit(fresh, false, 1); got != 0 {
+		t.Fatalf("new client on a full shard got %d, want it admitted via the overflow budget", got)
+	}
+	if _, ok := full.counts[fresh]; ok || full.counts[overflow].general != 1 {
+		t.Fatal("new client on a full shard should be counted in the overflow bucket")
 	}
 }

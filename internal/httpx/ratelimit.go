@@ -13,6 +13,19 @@ import (
 
 const rateShardCapacity = 4096
 
+// overflow is the shared key for new clients once a shard is full: a flood of
+// fresh addresses then competes for one budget instead of locking anyone out.
+var overflow = netip.Addr{}
+
+// rateKey counts IPv6 per /64, the block a single subscriber is usually given;
+// per address, one host could rotate through billions of keys.
+func rateKey(ip netip.Addr) netip.Addr {
+	if ip.Is6() {
+		return netip.PrefixFrom(ip, 64).Masked().Addr()
+	}
+	return ip
+}
+
 type rateCounts struct {
 	general int
 	auth    int
@@ -81,13 +94,15 @@ func (shard *rateShard) advance(minute int64) {
 }
 
 func (l *RateLimiter) hit(ip netip.Addr, auth bool, minute int64) int {
+	ip = rateKey(ip)
 	shard := &l.shards[maphash.Comparable(l.seed, ip)%uint64(len(l.shards))]
 	shard.mu.Lock()
 	defer shard.mu.Unlock()
 	shard.advance(minute)
 	counts, ok := shard.counts[ip]
 	if !ok && len(shard.counts) >= rateShardCapacity {
-		return http.StatusServiceUnavailable
+		ip = overflow
+		counts = shard.counts[ip]
 	}
 	if counts.general >= l.max {
 		return http.StatusTooManyRequests
@@ -133,9 +148,6 @@ func (l *RateLimiter) Middleware(next http.Handler) http.Handler {
 		}
 		now := l.now().Unix()
 		switch l.hit(l.clientIP(r), isAuthRoute(r.URL.Path), now/60) {
-		case http.StatusServiceUnavailable:
-			w.Header().Set("Retry-After", "1")
-			WriteProblem(w, r, http.StatusServiceUnavailable, "", "Too many requests, try again later")
 		case http.StatusTooManyRequests:
 			w.Header().Set("Retry-After", strconv.FormatInt(60-now%60, 10))
 			WriteProblem(w, r, http.StatusTooManyRequests, "", "Too many requests, try again later")
