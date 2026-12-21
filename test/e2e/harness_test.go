@@ -28,6 +28,7 @@ import (
 	"github.com/nuttakulsv/go-starter-production/internal/identity"
 	"github.com/nuttakulsv/go-starter-production/internal/localpg"
 	"github.com/nuttakulsv/go-starter-production/internal/postgres"
+	"go.uber.org/goleak"
 )
 
 var (
@@ -60,7 +61,12 @@ func forPublicTargets(t *testing.T, test func(*testing.T)) {
 }
 
 func TestMain(m *testing.M) {
-	os.Exit(runTests(m))
+	code := runTests(m)
+	if err := goleak.Find(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = 1
+	}
+	os.Exit(code)
 }
 
 func runTests(m *testing.M) (code int) {
@@ -141,7 +147,7 @@ func runTests(m *testing.M) (code int) {
 		}
 	}()
 	start := func(cfg app.Config) (string, error) {
-		base, done, err := launch(ctx, cfg)
+		base, _, done, err := launch(ctx, cfg)
 		if err != nil {
 			return "", err
 		}
@@ -221,15 +227,15 @@ func runTests(m *testing.M) (code int) {
 	return m.Run()
 }
 
-func launch(ctx context.Context, cfg app.Config) (string, <-chan error, error) {
+func launch(ctx context.Context, cfg app.Config) (string, string, <-chan error, error) {
 	public, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	management, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		_ = public.Close()
-		return "", nil, err
+		return "", "", nil, err
 	}
 	base := "http://" + public.Addr().String()
 	done := make(chan error, 1)
@@ -237,7 +243,7 @@ func launch(ctx context.Context, cfg app.Config) (string, <-chan error, error) {
 		done <- app.RunOnListeners(ctx, cfg, public, management)
 		close(done)
 	}()
-	return base, done, nil
+	return base, "http://" + management.Addr().String(), done, nil
 }
 
 func awaitReady(base string, done <-chan error) error {
@@ -284,8 +290,14 @@ func startFixture(t *testing.T, configure func(*app.Config)) string {
 // fixture starts an independently stoppable target for outage and limit tests.
 func fixture(t *testing.T, cfg app.Config) (string, func()) {
 	t.Helper()
+	base, _, stop := fixtureWithManagement(t, cfg)
+	return base, stop
+}
+
+func fixtureWithManagement(t *testing.T, cfg app.Config) (string, string, func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	base, done, err := launch(ctx, cfg)
+	base, management, done, err := launch(ctx, cfg)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -307,7 +319,7 @@ func fixture(t *testing.T, cfg app.Config) (string, func()) {
 	if err := awaitReady(base, done); err != nil {
 		t.Fatal(err)
 	}
-	return base, stop
+	return base, management, stop
 }
 
 type reply struct {

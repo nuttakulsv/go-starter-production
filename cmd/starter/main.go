@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/nuttakulsv/go-starter-production/internal/app"
+	"github.com/nuttakulsv/go-starter-production/internal/observe"
 )
 
 func main() {
@@ -20,11 +21,14 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "-healthcheck" {
+		return healthcheck()
+	}
 	cfg, err := app.LoadConfig(os.Args[1:])
 	if err != nil {
 		return err
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	slog.SetDefault(observe.NewLogger(os.Stderr, cfg.LogLevel))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return app.Run(ctx, cfg)

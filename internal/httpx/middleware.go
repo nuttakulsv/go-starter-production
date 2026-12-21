@@ -2,7 +2,6 @@ package httpx
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 )
 
@@ -25,7 +24,7 @@ func Recover(next http.Handler) http.Handler {
 					panic(http.ErrAbortHandler)
 				}
 				// Panic values can contain credentials or request payloads.
-				slog.Error("Unhandled request panic", "requestId", RequestID(r.Context()))
+				Logger(r.Context()).ErrorContext(r.Context(), "Unhandled request panic")
 				if writer.committed {
 					panic(http.ErrAbortHandler)
 				}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/nuttakulsv/go-starter-production/internal/httpx"
@@ -184,6 +183,6 @@ func writeFailure(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	// Database errors can include credential data in constraint diagnostics.
-	slog.Error("Identity operation failed", "requestId", httpx.RequestID(r.Context()))
+	httpx.Logger(r.Context()).ErrorContext(r.Context(), "Identity operation failed")
 	httpx.WriteProblem(w, r, errInternal.Status, errInternal.Code, errInternal.Detail)
 }

@@ -13,4 +13,5 @@ FROM gcr.io/distroless/static:nonroot
 COPY --from=build /out/starter /starter
 ENV APP_ENV=prod
 EXPOSE 8080 8081
+HEALTHCHECK --timeout=3s CMD ["/starter", "-healthcheck"]
 ENTRYPOINT ["/starter"]

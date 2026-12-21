@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,6 +68,8 @@ func TestConfigOverrides(t *testing.T) {
 		"ADMIN_EMAIL": " Admin@EXAMPLE.COM ", "ADMIN_PASSWORD": "😀😀😀😀",
 		"IDENTITY_URL": "http://localhost:9090", "MAX_IN_FLIGHT": "8", "HASH_CONCURRENCY": "1",
 		"SHUTDOWN_PROPAGATION_DELAY": "0s",
+		"LOGGING_LEVEL_HTTP":         "WARN",
+		"MANAGEMENT_TRACING_ENABLED": "false",
 	}
 	cfg, err := parseValues(values, "-target=api")
 	if err != nil {
@@ -79,15 +82,16 @@ func TestConfigOverrides(t *testing.T) {
 		cfg.TrustProxy != "native" || len(cfg.TrustedProxies) != 2 || cfg.AdminEmail != "admin@example.com" ||
 		cfg.AdminPassword != "😀😀😀😀" || cfg.RateLimitMax != 9 || cfg.AuthRateLimitMax != 2 ||
 		cfg.MaxInFlight != 8 || cfg.HashConcurrency != 1 || cfg.IdentityURL.String() != values["IDENTITY_URL"] ||
-		cfg.ShutdownPropagationDelay != 0 {
+		cfg.ShutdownPropagationDelay != 0 || cfg.HTTPLogLevel == nil || *cfg.HTTPLogLevel != slog.LevelWarn || !cfg.TracingDisabled {
 		t.Fatal("unexpected overrides")
 	}
 	if !reflect.DeepEqual(cfg.CORSOrigins, []string{"https://a.example.com", "https://*.example.com"}) {
 		t.Fatalf("CORS origins: %v", cfg.CORSOrigins)
 	}
 	delete(values, "SWAGGER_ENABLED")
+	values["MANAGEMENT_TRACING_SAMPLING_PROBABILITY"] = "0.25"
 	cfg, err = parseValues(values, "-target=api")
-	if err != nil || cfg.SwaggerEnabled {
+	if err != nil || cfg.SwaggerEnabled || cfg.TraceSamplingProbability != 0.25 {
 		t.Fatal("production docs should default to disabled")
 	}
 }
@@ -106,6 +110,7 @@ func TestConfigReportsEveryProblemWithoutSecrets(t *testing.T) {
 		"ADMIN_EMAIL": "invalid", "ADMIN_PASSWORD": shortPassword, "IDENTITY_URL": "file:///secret",
 		"JWT_PUBLIC_KEYS_FILE": "/nonexistent", "MAX_IN_FLIGHT": "0", "HASH_CONCURRENCY": "0",
 		"SHUTDOWN_PROPAGATION_DELAY": "-1s",
+		"LOGGING_LEVEL_HTTP":         "invalid", "MANAGEMENT_TRACING_SAMPLING_PROBABILITY": "NaN", "MANAGEMENT_TRACING_ENABLED": "invalid",
 	}
 	_, err := parseValues(values)
 	if err == nil {

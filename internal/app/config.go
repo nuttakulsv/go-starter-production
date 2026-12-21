@@ -42,6 +42,7 @@ type Config struct {
 	Port                     int
 	ManagementPort           int
 	LogLevel                 slog.Level
+	HTTPLogLevel             *slog.Level
 	Database                 postgres.Config
 	AccessTokenTTL           time.Duration
 	RefreshTokenTTL          time.Duration
@@ -60,6 +61,7 @@ type Config struct {
 	MaxInFlight              int
 	HashConcurrency          int
 	TraceSamplingProbability float64
+	TracingDisabled          bool
 	ShutdownPropagationDelay time.Duration
 }
 
@@ -185,6 +187,15 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 		r.fail("LOG_LEVEL", "must be a valid slog level (DEBUG, INFO, WARN, ERROR)")
 	}
 
+	if value, ok := lookup("LOGGING_LEVEL_HTTP"); ok {
+		var level slog.Level
+		if err := level.UnmarshalText([]byte(value)); err != nil {
+			r.fail("LOGGING_LEVEL_HTTP", "must be a valid slog level (DEBUG, INFO, WARN, ERROR)")
+		} else {
+			cfg.HTTPLogLevel = &level
+		}
+	}
+
 	cfg.Database = postgres.Config{
 		URL: r.value("DATABASE_URL", ""), Username: r.value("DATABASE_USERNAME", ""),
 		Password: r.value("DATABASE_PASSWORD", ""),
@@ -226,6 +237,16 @@ func parseConfig(lookup func(string) (string, bool), args []string) (Config, err
 	if cfg.AppEnv == "prod" {
 		cfg.TraceSamplingProbability = 0.1
 	}
+
+	cfg.TraceSamplingProbability, err = strconv.ParseFloat(r.value("MANAGEMENT_TRACING_SAMPLING_PROBABILITY", strconv.FormatFloat(cfg.TraceSamplingProbability, 'f', -1, 64)), 64)
+	if err != nil || math.IsNaN(cfg.TraceSamplingProbability) || cfg.TraceSamplingProbability < 0 || cfg.TraceSamplingProbability > 1 {
+		r.fail("MANAGEMENT_TRACING_SAMPLING_PROBABILITY", "must be a probability between 0 and 1")
+	}
+	tracingEnabled, err := strconv.ParseBool(r.value("MANAGEMENT_TRACING_ENABLED", "true"))
+	if err != nil {
+		r.fail("MANAGEMENT_TRACING_ENABLED", "must be a boolean")
+	}
+	cfg.TracingDisabled = !tracingEnabled
 
 	cfg.AdminEmail = httpx.NormalizeEmail(r.value("ADMIN_EMAIL", ""))
 	cfg.AdminPassword = r.value("ADMIN_PASSWORD", "")

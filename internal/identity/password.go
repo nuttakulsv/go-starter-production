@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -22,8 +23,9 @@ const (
 )
 
 type hashGate struct {
-	active  chan struct{}
-	waiting chan struct{}
+	active   chan struct{}
+	waiting  chan struct{}
+	rejected atomic.Uint64
 }
 
 func newHashGate(concurrency int) *hashGate {
@@ -47,6 +49,7 @@ func (g *hashGate) acquire(ctx context.Context) (func(), error) {
 	case g.waiting <- struct{}{}:
 		defer func() { <-g.waiting }()
 	default:
+		g.rejected.Add(1)
 		return nil, errHashCapacity
 	}
 
@@ -60,6 +63,7 @@ func (g *hashGate) acquire(ctx context.Context) (func(), error) {
 		}
 		return release, nil
 	case <-timer.C:
+		g.rejected.Add(1)
 		return nil, errHashCapacity
 	case <-ctx.Done():
 		return nil, ctx.Err()

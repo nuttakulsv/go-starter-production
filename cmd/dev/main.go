@@ -19,6 +19,7 @@ import (
 
 	"github.com/nuttakulsv/go-starter-production/internal/app"
 	"github.com/nuttakulsv/go-starter-production/internal/localpg"
+	"github.com/nuttakulsv/go-starter-production/internal/observe"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -66,7 +67,7 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	slog.SetDefault(observe.NewLogger(os.Stderr, cfg.LogLevel))
 	if *split {
 		identity := cfg
 		identity.Target, identity.Port, identity.ManagementPort = app.TargetIdentity, 8090, 8091

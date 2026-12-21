@@ -4,19 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/nuttakulsv/go-starter-production/internal/httpx"
 	"github.com/nuttakulsv/go-starter-production/internal/identity"
+	"github.com/nuttakulsv/go-starter-production/internal/observe"
 	"github.com/nuttakulsv/go-starter-production/internal/postgres"
 	"github.com/nuttakulsv/go-starter-production/internal/token"
 	"github.com/nuttakulsv/go-starter-production/internal/users"
-	"golang.org/x/sync/errgroup"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Run opens the database and starts the public and management listeners.
@@ -33,17 +34,34 @@ func RunOnListeners(ctx context.Context, cfg Config, public, management net.List
 	return run(ctx, cfg, public, management)
 }
 
-func run(ctx context.Context, cfg Config, public, management net.Listener) error {
+func run(ctx context.Context, cfg Config, public, management net.Listener) (err error) {
 	if cfg.Target == TargetAPI && cfg.IdentityURL == nil {
 		return errors.New("IDENTITY_URL is required for the api target")
 	}
 	startupCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	logger := observe.NewLogger(os.Stderr, cfg.LogLevel)
+	access := logger
+	if cfg.HTTPLogLevel != nil {
+		access = observe.NewLogger(os.Stderr, *cfg.HTTPLogLevel)
+	}
+	startupCtx = httpx.WithLogger(startupCtx, logger.With("target", cfg.Target))
+	var tracer trace.Tracer
+	if !cfg.TracingDisabled {
+		tracing, err := observe.NewTracing(startupCtx, string(cfg.Target), cfg.TraceSamplingProbability)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, tracing.Shutdown()) }()
+		tracer = tracing.Tracer()
+	}
+	metrics := observe.NewMetrics()
 	pool, err := postgres.Open(startupCtx, cfg.Database)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	metrics.RegisterPool(pool)
 	// The API target uses restricted credentials. Identity owns schema changes.
 	if cfg.Target != TargetAPI {
 		if err := postgres.Migrate(startupCtx, pool); err != nil {
@@ -64,11 +82,12 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 		verifier = cache
 		h.identityReady = remote.Ready
 	} else {
-		service, keys, err := localIdentity(startupCtx, cfg, pool)
+		service, keys, err := localIdentity(startupCtx, cfg, pool, metrics.IdentityHooks())
 		if err != nil {
 			return err
 		}
 		sessions, verifier = service, keys
+		metrics.RegisterHashGate(service)
 	}
 	if cfg.Target == TargetIdentity {
 		registerHealth(mux.Handle, h)
@@ -81,13 +100,16 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 	if cfg.Target != TargetIdentity {
 		handler = token.Bearer(verifier, pool, handler)
 	}
-	handler = httpx.Admission(cfg.MaxInFlight, httpx.SecurityHeaders(handler))
+	admission := httpx.NewAdmissionGate(cfg.MaxInFlight)
+	metrics.RegisterAdmission(admission)
+	handler = admission.Middleware(httpx.SecurityHeaders(handler))
 	if cfg.Target != TargetIdentity {
 		var trusted []netip.Prefix
 		if cfg.TrustProxy == "native" {
 			trusted = cfg.TrustedProxies
 		}
 		limiter := httpx.NewRateLimiter(cfg.RateLimitMax, cfg.AuthRateLimitMax, trusted)
+		metrics.RegisterRateLimiter(limiter)
 		sweepCtx, stopSweep := context.WithCancel(ctx)
 		swept := make(chan struct{})
 		go func() {
@@ -127,10 +149,11 @@ func run(ctx context.Context, cfg Config, public, management net.Listener) error
 		defer management.Close()
 	}
 	cancel()
-	slog.Info("Listening", "target", cfg.Target, "public", public.Addr().String(), "management", management.Addr().String())
+	logger.Info("Listening", "target", cfg.Target, "public", public.Addr().String(), "management", management.Addr().String())
+	admin := observe.AdminMux(h.live, h.ready, metrics)
 	return serve(ctx, h, cfg.ShutdownPropagationDelay,
-		listenerServer{public, newServer(handler)},
-		listenerServer{management, newServer(httpx.SecurityHeaders(httpx.ProblemMux(managementMux(h))))})
+		listenerServer{public, newServer(observe.Instrument(mux, handler, tracer, metrics, logger, access, string(cfg.Target)))},
+		listenerServer{management, newServer(observe.Instrument(admin, httpx.SecurityHeaders(httpx.ProblemMux(admin)), tracer, metrics, logger, access, string(cfg.Target)))})
 }
 
 func registerHealth(register func(string, http.Handler), h *health) {
@@ -151,47 +174,9 @@ func registerPublicRoutes(register func(string, http.Handler), cfg Config, h *he
 }
 
 func newServer(handler http.Handler) *http.Server {
-	handler = httpx.RequestIDs(httpx.Recover(handler))
 	return &http.Server{
 		Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10,
 	}
-}
-
-type listenerServer struct {
-	listener net.Listener
-	server   *http.Server
-}
-
-func serve(ctx context.Context, h *health, propagationDelay time.Duration, listeners ...listenerServer) error {
-	group, runCtx := errgroup.WithContext(ctx)
-	for _, endpoint := range listeners {
-		group.Go(func() error {
-			err := endpoint.server.Serve(endpoint.listener)
-			if errors.Is(err, http.ErrServerClosed) {
-				return nil
-			}
-			return err
-		})
-	}
-	group.Go(func() error {
-		<-runCtx.Done()
-		h.draining.Store(true)
-		// Existing request contexts remain independent of runCtx during drain.
-		time.Sleep(propagationDelay)
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		var shutdown errgroup.Group
-		for _, endpoint := range listeners {
-			shutdown.Go(func() error {
-				if err := endpoint.server.Shutdown(shutdownCtx); err != nil {
-					return errors.Join(err, endpoint.server.Close())
-				}
-				return nil
-			})
-		}
-		return shutdown.Wait()
-	})
-	return group.Wait()
 }

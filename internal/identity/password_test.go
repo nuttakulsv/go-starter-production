@@ -112,6 +112,9 @@ func TestHashGate(t *testing.T) {
 	if err := <-success; err != nil {
 		t.Fatalf("waiter did not recover: %v", err)
 	}
+	if g.rejected.Load() != 3 {
+		t.Fatalf("capacity rejections = %d, want 3", g.rejected.Load())
+	}
 	if len(g.active) != 0 || len(g.waiting) != 0 {
 		t.Fatal("gate leaked capacity")
 	}

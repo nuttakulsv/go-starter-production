@@ -7,12 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nuttakulsv/go-starter-production/internal/httpx"
 	"github.com/nuttakulsv/go-starter-production/internal/token"
 )
 
@@ -80,6 +80,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, issuer *token.Issuer, refreshT
 func (s *Service) HashLoad() (active, waiting int) {
 	return len(s.passwords.active), len(s.passwords.waiting)
 }
+
+// HashRejections returns the cumulative number of password capacity rejections.
+func (s *Service) HashRejections() uint64 { return s.passwords.rejected.Load() }
 
 // Register atomically creates a normal user and their first refresh family.
 func (s *Service) Register(ctx context.Context, input RegisterInput) (TokenPair, error) {
@@ -225,7 +228,7 @@ func (s *Service) replay(ctx context.Context, tx pgx.Tx, stored refreshRow, now 
 	if s.metrics.RefreshReuse != nil {
 		s.metrics.RefreshReuse()
 	}
-	slog.Warn("Refresh token reuse detected", "userId", stored.userID, "familyId", stored.familyID)
+	httpx.Logger(ctx).WarnContext(ctx, "Refresh token reuse detected", "userId", stored.userID, "familyId", stored.familyID)
 	return errRefreshReused
 }
 

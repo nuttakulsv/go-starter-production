@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -22,7 +24,12 @@ import (
 var database *localpg.Postgres
 
 func TestMain(m *testing.M) {
-	os.Exit(testpg.Run(m, &database))
+	code := testpg.Run(m, &database)
+	if err := goleak.Find(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = 1
+	}
+	os.Exit(code)
 }
 
 func localListener(t *testing.T) net.Listener {
@@ -250,4 +257,71 @@ func TestServeDrainsInFlight(t *testing.T) {
 		t.Fatalf("in-flight request returned %q", body)
 	}
 	waitStop(t, done)
+}
+
+func TestServeForcedClose(t *testing.T) {
+	listener := localListener(t)
+	entered, canceled := make(chan struct{}), make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-r.Context().Done()
+		close(canceled)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- serveWithTimeout(ctx, &health{}, 0, 100*time.Millisecond, listenerServer{listener, newServer(handler)})
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("forced shutdown never returned")
+		}
+	})
+	transport := &http.Transport{DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	result := make(chan error, 1)
+	go func() {
+		res, err := client.Get("http://" + listener.Addr().String())
+		if res != nil {
+			_ = res.Body.Close()
+		}
+		result <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("request did not reach handler")
+	}
+	start := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("forced shutdown: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
+			t.Fatalf("shutdown closed before its deadline: %s", elapsed)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown did not force-close")
+	}
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("shutdown returned before the forced request unwound")
+	}
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("forced-closed request unexpectedly completed")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("client did not see forced close")
+	}
 }

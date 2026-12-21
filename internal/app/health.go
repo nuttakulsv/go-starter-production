@@ -43,11 +43,3 @@ func writeHealth(w http.ResponseWriter, up bool) {
 	w.WriteHeader(http.StatusServiceUnavailable)
 	_, _ = io.WriteString(w, `{"status":"DOWN"}`)
 }
-
-func managementMux(h *health) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /actuator/health", h.ready)
-	mux.HandleFunc("GET /actuator/health/liveness", h.live)
-	mux.HandleFunc("GET /actuator/health/readiness", h.ready)
-	return mux
-}

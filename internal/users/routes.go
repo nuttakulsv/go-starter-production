@@ -3,7 +3,6 @@ package users
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -86,7 +85,7 @@ func writeResult(w http.ResponseWriter, r *http.Request, result any, err error) 
 		// leave no row to read or update.
 		httpx.WriteProblem(w, r, http.StatusNotFound, "NOT_FOUND", "User no longer exists")
 	case err != nil:
-		slog.Error("User operation failed", "requestId", httpx.RequestID(r.Context()))
+		httpx.Logger(r.Context()).ErrorContext(r.Context(), "User operation failed")
 		httpx.WriteProblem(w, r, http.StatusInternalServerError, "", "Something went wrong on our side.")
 	default:
 		w.Header().Set("Content-Type", "application/json")

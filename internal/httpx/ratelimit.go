@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,12 +40,13 @@ type rateShard struct {
 
 // RateLimiter enforces fixed epoch-minute per-IP general and authentication budgets.
 type RateLimiter struct {
-	shards  [64]rateShard
-	seed    maphash.Seed
-	max     int
-	authMax int
-	trusted []netip.Prefix
-	now     func() time.Time
+	shards   [64]rateShard
+	rejected atomic.Uint64
+	seed     maphash.Seed
+	max      int
+	authMax  int
+	trusted  []netip.Prefix
+	now      func() time.Time
 }
 
 // NewRateLimiter constructs a per-process limiter. Trusted prefixes enable
@@ -119,6 +121,9 @@ func (l *RateLimiter) hit(ip netip.Addr, auth bool, minute int64) int {
 	return 0
 }
 
+// Rejections returns the cumulative number of rate-limited requests.
+func (l *RateLimiter) Rejections() uint64 { return l.rejected.Load() }
+
 // Sweep periodically discards cold minute windows until the context is canceled.
 func (l *RateLimiter) Sweep(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
@@ -149,6 +154,7 @@ func (l *RateLimiter) Middleware(next http.Handler) http.Handler {
 		now := l.now().Unix()
 		switch l.hit(l.clientIP(r), isAuthRoute(r.URL.Path), now/60) {
 		case http.StatusTooManyRequests:
+			l.rejected.Add(1)
 			w.Header().Set("Retry-After", strconv.FormatInt(60-now%60, 10))
 			WriteProblem(w, r, http.StatusTooManyRequests, "", "Too many requests, try again later")
 		default:

@@ -3,10 +3,10 @@ package identity
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nuttakulsv/go-starter-production/internal/httpx"
 )
 
 // SeedAdmin creates an admin or promotes a user only after verifying the
@@ -47,7 +47,7 @@ func (s *Service) SeedAdmin(ctx context.Context, email, password string) error {
 		return err
 	}
 	if !match {
-		slog.Warn("Configured admin password does not match existing user")
+		httpx.Logger(ctx).WarnContext(ctx, "Configured admin password does not match existing user")
 		return nil
 	}
 	updateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

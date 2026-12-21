@@ -15,7 +15,7 @@ type keySource interface {
 	http.Handler
 }
 
-func localIdentity(ctx context.Context, cfg Config, pool *pgxpool.Pool) (*identity.Service, *token.Verifier, error) {
+func localIdentity(ctx context.Context, cfg Config, pool *pgxpool.Pool, metrics identity.Metrics) (*identity.Service, *token.Verifier, error) {
 	key, err := token.LoadPrivateKey(cfg.JWTPrivateKeyFile)
 	if err != nil {
 		return nil, nil, err
@@ -36,7 +36,7 @@ func localIdentity(ctx context.Context, cfg Config, pool *pgxpool.Pool) (*identi
 	if err != nil {
 		return nil, nil, err
 	}
-	service, err := identity.New(ctx, pool, issuer, cfg.RefreshTokenTTL, cfg.HashConcurrency, identity.Metrics{})
+	service, err := identity.New(ctx, pool, issuer, cfg.RefreshTokenTTL, cfg.HashConcurrency, metrics)
 	if err != nil {
 		return nil, nil, err
 	}
