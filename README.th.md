@@ -20,7 +20,7 @@ $ go run ./cmd/dev
 
 ถ้าจะใช้เป็นต้นแบบสำหรับ service ของตัวเอง ให้กด **Use this template** บน GitHub หรือ clone แล้วลบ `.git`
 
-starter นี้เป็นเวอร์ชัน Go ของ [springboot-starter-production](https://github.com/nuttakulsv/springboot-starter-production) และ [nestjs-starter-production](https://github.com/nuttakulsv/nestjs-starter-production) ทั้งหมดใช้ endpoint, request body, response body และ `errorCode` เหมือนกัน จึงใช้ frontend ตัวเดียวกันได้ (ตัวอย่าง log ใน README นี้ตัดให้สั้นลง)
+starter นี้เป็นเวอร์ชัน Go ของ [rust-starter-production](https://github.com/nuttakulsv/rust-starter-production), [springboot-starter-production](https://github.com/nuttakulsv/springboot-starter-production) และ [nestjs-starter-production](https://github.com/nuttakulsv/nestjs-starter-production) ทั้งหมดใช้ endpoint, request body, response body และ `errorCode` เหมือนกัน จึงใช้ frontend ตัวเดียวกันได้ (ตัวอย่าง log ใน README นี้ตัดให้สั้นลง)
 
 ## starter นี้ให้อะไรบ้าง
 

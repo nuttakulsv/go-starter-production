@@ -20,7 +20,7 @@ No Docker, no `createdb`, no `.env` to copy, no key to generate. `cmd/dev` start
 
 To start your own service from it, click **Use this template** on GitHub, or clone it and delete `.git`.
 
-It is the Go sibling of [springboot-starter-production](https://github.com/nuttakulsv/springboot-starter-production) and [nestjs-starter-production](https://github.com/nuttakulsv/nestjs-starter-production): the same endpoints, request and response bodies and `errorCode`s, so a frontend written against one works against the others. (Log lines in this README are shortened.)
+It is the Go sibling of [rust-starter-production](https://github.com/nuttakulsv/rust-starter-production), [springboot-starter-production](https://github.com/nuttakulsv/springboot-starter-production) and [nestjs-starter-production](https://github.com/nuttakulsv/nestjs-starter-production): the same endpoints, request and response bodies and `errorCode`s, so a frontend written against one works against the others. (Log lines in this README are shortened.)
 
 ## What you get
 
